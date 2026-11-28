@@ -24,10 +24,16 @@ flowchart TD
   EXT["External sources: JSON, XML, CSV"] --> AD["Intake adapters"];
   AD --> API;
   API --> PG[("PostgreSQL")];
-  API -->|"enqueue"| R[("Redis queue")];
+  API -->|"enqueue (default)"| R[("Redis queue")];
   R --> W["Scheduled worker"];
   W -->|"retry x3"| LLM["LLM provider"];
   W --> PG;
+  API -.->|"kafka mode: outbox row"| PG;
+  PG -.-> RL["Outbox relay"];
+  RL -.-> K[("Kafka")];
+  K -.-> C["Kafka consumer"];
+  C -.->|"retry x3"| LLM;
+  C -.-> PG;
   API --> M["Actuator, Prometheus, Grafana"];
 ```
 
@@ -78,7 +84,7 @@ These screenshots show role-based UI controls. Spring Security independently enf
 - ✅ Real-time input validation (NPI, MRN, ICD-10, etc.) and unified error responses
 - ✅ Duplicate detection for patients, providers, and orders, with warning handling
 - ✅ LLM-powered care plan generation (OpenAI / Anthropic Claude / local mock)
-- ✅ Async processing with a Redis-backed queue and a scheduled worker, plus a polling API for generation status
+- ✅ Async processing through a Redis queue (default) or Kafka with a transactional outbox, plus a polling API for generation status
 - ✅ Care plan download, regenerate, and manual upload
 - ✅ Adapter Pattern for ingesting orders from different external sources (JSON, XML, CSV)
 - ✅ CSV export/reporting endpoints and standalone Patient/Provider CRUD APIs
@@ -96,10 +102,10 @@ These screenshots show role-based UI controls. Spring Security independently enf
 | Backend | Spring Boot 4.0, Spring Web MVC, Spring Data JPA |
 | Authentication | Keycloak 26.4.0, Spring Security OAuth2 Resource Server, JWT |
 | Database | PostgreSQL 15 |
-| Task Queue | Redis 7 + Spring `@Scheduled` worker (`CarePlanWorker`) |
+| Task Queue | Redis 7 + Spring `@Scheduled` worker (default), or Apache Kafka 4.1 (KRaft) with a transactional outbox and a consumer |
 | LLM | OpenAI / Anthropic Claude / local mock (configurable) |
 | Frontend | React 18 + TypeScript, Vite, React Router, TanStack Query, React Hook Form + Zod, Tailwind CSS |
-| Testing | JUnit 5, Mockito, H2, Testcontainers (PostgreSQL), JaCoCo, Playwright (e2e) |
+| Testing | JUnit 5, Mockito, H2, Testcontainers (PostgreSQL, Redis, Kafka), JaCoCo, Playwright (e2e) |
 | CI | GitHub Actions (backend `verify` with Checkstyle, SpotBugs and JaCoCo threshold; frontend lint, tests with coverage threshold and build; Docker image builds) |
 | Observability | Spring Boot Actuator, Micrometer, Prometheus, Grafana |
 | API docs | OpenAPI 3 / Swagger UI (springdoc-openapi) |
@@ -125,14 +131,14 @@ cp backend/.env.example backend/.env
 # Not required for local development: LLM_MOCK_ENABLED=true is the default,
 # so the app runs end-to-end with a local mock LLM out of the box.
 
-# 3. Start PostgreSQL, Redis, Keycloak + its database, Spring Boot and React
+# 3. Start PostgreSQL, Redis, Kafka, Keycloak + its database, Spring Boot and React
 docker compose up --build -d
 docker compose ps
 ```
 
 All services will be running via Docker. On first startup, the backend inserts mock data automatically (skipped if the database already has data — there is no separate seed command to run).
 
-In PowerShell use `Copy-Item .env.example .env` and `Copy-Item backend/.env.example backend/.env`. Both env files are optional for the default local mock demo. Use `localhost` consistently; `127.0.0.1` is a different origin. Compose waits for Keycloak's health before starting the backend, and backend health before starting React.
+In PowerShell use `Copy-Item .env.example .env` and `Copy-Item backend/.env.example backend/.env`. Both env files are optional for the default local mock demo. Use `localhost` consistently; `127.0.0.1` is a different origin. Compose starts the backend only after Keycloak, PostgreSQL, Redis and Kafka report healthy (Kafka runs in the default Redis mode too), and React after the backend is healthy.
 
 ### Access the App
 
@@ -142,6 +148,7 @@ In PowerShell use `Copy-Item .env.example .env` and `Copy-Item backend/.env.exam
 | API | http://localhost:8080/api/v1/ |
 | Actuator health | http://localhost:8080/actuator/health |
 | Keycloak admin | http://localhost:8081/admin/ |
+| Kafka (tools on this computer) | `localhost:29092`, bound to this computer only, no authentication |
 
 ### Local demo accounts and authentication
 
@@ -181,7 +188,7 @@ npm.cmd run build
 npm.cmd run test:e2e
 ```
 
-The browser tests require the running root Compose stack and Microsoft Edge (default). For Chrome set `$env:PLAYWRIGHT_CHANNEL='chrome'`; alternatively install Playwright Chromium and set `chromium`. For custom demo/admin passwords export the corresponding variables in the test shell as well; Playwright does not automatically load the root `.env`. The E2E suite creates synthetic orders and a temporary roleless Keycloak account, deletes only that temporary account, and preserves orders for inspection. Detailed scope and evidence are in [verification](notes/authentication-verification.md).
+The browser tests require the running root Compose stack and Microsoft Edge (default). For Chrome set `$env:PLAYWRIGHT_CHANNEL='chrome'`; alternatively install Playwright Chromium and set `chromium`. For custom demo/admin passwords export the corresponding variables in the test shell as well; Playwright does not automatically load the root `.env`. The E2E suite creates synthetic orders and a temporary roleless Keycloak account, deletes only that temporary account, and preserves orders for inspection.
 
 ## Input Fields
 
@@ -264,7 +271,7 @@ The generated care plan must include these sections:
 3. Pharmacist interventions / plan
 4. Monitoring plan
 
-LLM calls are retried up to 3 times with exponential backoff (`CarePlanGenerationService`); after all retries fail, the care plan is marked `FAILED` with a generic, PHI-free error message.
+LLM calls are retried up to 3 times with exponential backoff in both queue modes (`CarePlanGenerationService` for Redis, `CarePlanLlmCaller` for Kafka); after all retries fail, the care plan is marked `FAILED` with a generic, PHI-free error message.
 
 ## API Endpoints
 
@@ -425,7 +432,7 @@ Windows PowerShell:
 ```powershell
 .\mvnw.cmd test
 ```
-Most tests use an H2 in-memory database, mocked queue infrastructure and local LLM support, so they do not require a real LLM API or running Keycloak. PostgreSQL-specific behaviour (JPA persistence and Flyway migrations) is verified against a real PostgreSQL container with Testcontainers (`OrderPersistencePostgresTest`, `FlywayMigrationPostgresTest`, `BatchInfrastructurePostgresTest`); on a developer machine these tests are skipped automatically when Docker is not available (CI treats a skip as a failure, see "Continuous Integration"). Security filters remain enabled. The API test profile disables the actual worker to avoid consuming mocked queue entries; asynchronous processing is exercised separately by the Docker/Keycloak browser tests.
+Most tests use an H2 in-memory database, mocked queue infrastructure and local LLM support, so they do not require a real LLM API or running Keycloak. PostgreSQL-specific behaviour and both queues are verified against real PostgreSQL, Redis and Kafka containers with Testcontainers (the `*PostgresTest` and `*RedisTest` classes); on a developer machine these tests are skipped automatically when Docker is not available (CI treats a missing Docker as a failure, see "Continuous Integration"). Security filters remain enabled. The API test profile disables the actual worker to avoid consuming mocked queue entries; asynchronous processing is exercised by those container tests (failure scenarios of the Kafka path: `CarePlanScenarioPostgresTest`) and by the Docker/Keycloak browser tests.
 
 ## Code Quality (Checkstyle and SpotBugs)
 
@@ -486,7 +493,7 @@ Playwright end-to-end tests (`frontend/e2e/`) are not part of CI: they need the 
 
 **Artifacts** (Actions run page, "Artifacts" section, kept 14 days): `jacoco-report` and `frontend-coverage` (always uploaded, open `index.html` inside); `surefire-reports` (only when the backend job fails: test reports plus `checkstyle-result.xml` and `spotbugsXml.xml`).
 
-**Testcontainers on GitHub:** `ubuntu-latest` runners have Docker installed and running, so the three `*PostgresTest` classes pull `postgres:16-alpine` and run normally. Because `@Testcontainers(disabledWithoutDocker = true)` would turn a missing Docker into a silent skip, the backend job fails if Docker is missing or if any `*PostgresTest` report shows zero tests or skipped tests. An occasional `toomanyrequests` error while pulling the image is Docker Hub's anonymous rate limit; re-run the job.
+**Testcontainers on GitHub:** `ubuntu-latest` runners have Docker installed and running, so the container tests pull `postgres:16-alpine`, `redis:7-alpine` and `apache/kafka:4.1.1` and run normally. The skip check looks at the `*PostgresTest` reports. Because `@Testcontainers(disabledWithoutDocker = true)` would turn a missing Docker into a silent skip, the backend job fails if Docker is missing or if any `*PostgresTest` report shows zero tests or skipped tests. An occasional `toomanyrequests` error while pulling the image is Docker Hub's anonymous rate limit; re-run the job.
 
 **Run the same checks locally** (from the repository root):
 
@@ -529,7 +536,7 @@ docker ps -a
 
 ### Port Conflicts
 
-This project uses ports 3000 (frontend), 8080 (backend), 8081 (Keycloak), 5432 (Postgres), and 6379 (Redis). Optional monitoring uses 9090 and 3001. If you get a "port already in use" error:
+This project uses ports 3000 (frontend), 8080 (backend), 8081 (Keycloak), 5432 (Postgres), 6379 (Redis), and 29092 (Kafka, this computer only). Optional monitoring uses 9090 and 3001. If you get a "port already in use" error:
 
 Mac/Linux:
 
@@ -561,6 +568,7 @@ docker exec -it careplan-postgres psql -U careplan_user -d careplan
 docker compose logs -f postgres   # Database logs
 docker compose logs -f backend    # Backend logs
 docker compose logs -f frontend   # Frontend logs
+docker compose logs -f kafka      # Kafka logs
 
 # Restart a specific service
 docker compose restart backend
@@ -568,7 +576,7 @@ docker compose restart backend
 
 ## Environment Variables
 
-See the root `.env.example` for authentication, database and monitoring overrides, and `backend/.env.example` for optional LLM/host-run settings. Root Compose sets the internal datasource, Redis and JWKS addresses explicitly; the browser-facing issuer remains the public Keycloak URL.
+See the root `.env.example` for authentication, database and monitoring overrides, and `backend/.env.example` for optional LLM/host-run settings. Root Compose sets the internal datasource, Redis, Kafka and JWKS addresses explicitly; the browser-facing issuer remains the public Keycloak URL.
 
 | Variable | Description |
 |----------|-------------|
@@ -581,8 +589,14 @@ See the root `.env.example` for authentication, database and monitoring override
 | CLAUDE_MODEL | Claude model name (default `claude-3-5-sonnet-latest`) |
 | DB_USERNAME / DB_PASSWORD | Postgres credentials for non-Docker local runs |
 | SPRING_REDIS_HOST / SPRING_REDIS_PORT | Redis connection for non-Docker local runs |
+| CAREPLAN_QUEUE_TYPE | `redis` (default) or `kafka`. With Compose set it in the shell or the root `.env`; a value in `backend/.env` is overridden |
+| KAFKA_BOOTSTRAP_SERVERS | Kafka address for non-Docker local runs (default `localhost:29092`); Compose sets `kafka:9092` |
+| CAREPLAN_KAFKA_PARTITIONS / CAREPLAN_KAFKA_REPLICATION_FACTOR | Topic layout (defaults 3 and 1); `backend/.env` |
+| LLM_REQUEST_TIMEOUT | Timeout of one LLM request (default `60s`); `backend/.env`. Above about 90 s see "Known limits" below |
 
 ## Architecture
+
+Redis mode (default):
 
 ```
 ┌─────────────┐     ┌─────────────┐     ┌─────────────┐
@@ -599,12 +613,143 @@ See the root `.env.example` for authentication, database and monitoring override
                                          └─────────────┘     └─────────────┘
 ```
 
-**Data Flow:**
-1. Spring Boot API saves the order to PostgreSQL, then pushes the new CarePlan's id onto Redis
+Kafka mode (`CAREPLAN_QUEUE_TYPE=kafka`):
+
+```
+ REST API ──one transaction──▶ PostgreSQL: order + care plan + outbox_event row
+                                     │  after commit
+                                     ▼
+                               OutboxRelay ──▶ Kafka: careplan.requested ──▶ Consumer ◀──▶ LLM
+                                                       │                       │
+                                          given up ────┘                       ▼
+                                     careplan.requested.dlt       PostgreSQL: claim, then result
+```
+
+**Data flow in Redis mode:**
+1. Spring Boot API saves the order and care plan and pushes the CarePlan's id onto Redis from inside the same transaction, that is **before** it commits
 2. `CarePlanWorker` picks it up almost immediately via an event listener fired after the enqueueing transaction commits; a `@Scheduled(fixedDelay = 30000)` poll is a 30-second backstop in case an event is ever missed (e.g. app restart with leftover queued ids)
 3. The worker reads the order from PostgreSQL
 4. The worker calls the configured LLM provider, with retry + exponential backoff on failure
 5. The worker writes the generated care plan back to PostgreSQL
+
+**Data flow in Kafka mode:**
+1. The API saves the order, the care plan (`PENDING`) and an `outbox_event` row in one transaction; the message carries ids only
+2. `OutboxRelay` sends the row to `careplan.requested` right after the commit (a 1-second poll is the backstop) and marks it sent when Kafka acknowledges
+3. The consumer claims the plan (`PROCESSING`), reads the order and calls the LLM
+4. It writes the result with its claim number and only then commits the offset
+
+## Care plan queue: Redis and Kafka
+
+Care plans are generated asynchronously. `careplan.queue.type` (environment variable `CAREPLAN_QUEUE_TYPE`) chooses how; exactly one of the two is active in an application.
+
+| | `redis` (default) | `kafka` |
+|---|---|---|
+| Path | order → Redis list → `CarePlanWorker` → LLM → database | order → outbox table → `OutboxRelay` → Kafka topic `careplan.requested` → consumer → LLM → database |
+| When the message is created | pushed inside the order's transaction, before it commits | written to the outbox **in** the order's transaction, sent after the commit |
+| If the process dies while generating | the task is lost and the plan stays `PROCESSING` or `PENDING` | the uncommitted message is delivered again and the plan is taken over |
+
+The AWS Lambda profile always uses SQS, whatever this setting says.
+
+**How the Kafka mode works**
+
+- The consumer **claims** a plan with one conditional `UPDATE` before generating it and writes the result only with the current claim number, so a duplicate message or a slow, overtaken consumer cannot overwrite a newer result.
+- The offset is committed only after a message has been handled.
+- An LLM failure (3 attempts) ends as `FAILED` and the message is done. A technical failure is retried after 1, 2, 4, 8 and 16 seconds; then the message goes to the dead-letter topic `careplan.requested.dlt` and the plan is marked `FAILED`.
+- A sweeper re-requests a `PROCESSING` plan whose lease has run out and that no message will bring back.
+
+### Run it locally
+
+`docker compose up --build -d` starts everything, including a single-node Kafka (KRaft), in the default Redis mode.
+
+To use the Kafka mode, set the variable in the root `.env` file (it then stays set), or in the shell that runs Compose (it is lost in a new shell, and the next `up` goes back to Redis):
+
+```text
+CAREPLAN_QUEUE_TYPE=kafka
+```
+
+```bash
+docker compose up -d backend
+```
+
+A value in `backend/.env` has no effect here: `docker-compose.yml` sets the variable itself.
+
+### Switching from Redis to Kafka
+
+Nothing moves tasks from Redis to Kafka, so drain the old queue first.
+
+1. **Stop new orders and regeneration** (including the intake APIs). There is no maintenance mode; for a local stack, `docker compose stop frontend` and do not call the API.
+2. The Redis queue must be empty (`0`):
+
+   ```bash
+   docker exec careplan-redis redis-cli LLEN careplan:queue
+   ```
+
+3. No plan may be in the middle of being generated (no rows):
+
+   ```bash
+   docker exec careplan-postgres psql -U careplan_user -d careplan -c "SELECT id, order_id, started_at, (now() AT TIME ZONE 'UTC')::timestamp(0) AS now_utc FROM care_plans WHERE status = 'PROCESSING' AND started_at > (now() AT TIME ZONE 'UTC') - INTERVAL '10 minutes' ORDER BY started_at;"
+   ```
+
+   `started_at` is written by the application, which runs in UTC in this Compose stack; the query compares in UTC. A `PROCESSING` plan that is older than that, or has no `started_at` (the demo data contains one), is not being generated by anyone and does not need waiting for. For a backend run directly on a computer in another time zone, replace both `now() AT TIME ZONE 'UTC'` with that zone's local time.
+4. Set `CAREPLAN_QUEUE_TYPE=kafka` and run `docker compose up -d backend`. Wait until `docker compose ps` shows the backend as `healthy` before checking anything; until then the consumer group does not exist yet (`GroupIdNotFoundException`).
+5. `docker compose start frontend`, create a test order and watch it reach `COMPLETED`.
+
+What happens at the switch:
+
+- Every `PROCESSING` plan without a lease is picked up by the sweeper and generated, including the demo data's example.
+- **If the Redis queue was not empty**, those plans stay `PENDING`: nothing reads the list in Kafka mode. Regenerating is refused for a `PENDING` plan, and entering the same order again on the same day is blocked as a duplicate. Find them with:
+
+  ```bash
+  docker exec careplan-postgres psql -U careplan_user -d careplan -c "SELECT id, order_id, created_at FROM care_plans WHERE status = 'PENDING' ORDER BY created_at;"
+  ```
+
+  What works: **switch back to `redis`**, let the worker process the ids that are still in the list, then switch again. This works only while the list still exists: the Redis container has no volume, so `docker compose down` discards it. Otherwise a pharmacist can **upload** the care plan by hand (allowed for a `PENDING` plan).
+
+### Rolling back to Redis
+
+1. **Stop new orders and regeneration**, as above.
+2. Nothing left to send (`0`):
+
+   ```bash
+   docker exec careplan-postgres psql -U careplan_user -d careplan -c "SELECT count(*) FROM outbox_event WHERE sent_at IS NULL;"
+   ```
+
+3. Nothing left to consume (`LAG` is `0` on every partition):
+
+   ```bash
+   docker exec careplan-kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group careplan-generator
+   ```
+
+4. No plan in the middle of being generated (the query of step 3 above).
+5. Remove `CAREPLAN_QUEUE_TYPE` (from `.env`, or `Remove-Item Env:CAREPLAN_QUEUE_TYPE` / `unset CAREPLAN_QUEUE_TYPE`), then `docker compose up -d backend` and `docker compose start frontend`.
+
+If it was not drained, the remaining plans wait: the Redis worker knows nothing about the outbox or Kafka. Switch back to `kafka` to finish them (Kafka keeps messages for 7 days).
+
+### Dead-letter topic
+
+A message ends up in `careplan.requested.dlt` when it cannot be read, when a technical failure outlasts the retries, or when a plan was claimed 3 times without finishing. Look at it with:
+
+```bash
+docker exec careplan-kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic careplan.requested.dlt --from-beginning --timeout-ms 5000 --property print.key=true --property print.headers=true
+```
+
+The command stops after 5 seconds without a new message and then prints an `ERROR ... TimeoutException` line; that is how it ends, not a fault. The key is the care plan id. The headers name the original topic, partition, offset and the exception class; exception messages and stack traces are deliberately left out. The backend logs `Message sent to the dead-letter topic` for each one.
+
+The affected plan is `FAILED` with "Generation could not be completed; please regenerate". **To process it again, a pharmacist clicks Regenerate.** Do not publish the old message again: a `FAILED` plan is skipped. A message that could not be read has no plan to repair.
+
+### Why Kafka, and what it does not give you
+
+The Redis queue takes a task off the list before it is done, so a process that dies mid-generation loses it (tests in the repository demonstrate this), and it pushes before the database commit. The Kafka mode fixes both with a transactional outbox, acknowledgement after processing and a claim with a lease. To be plain about it: **a single pharmacy's volume does not need Kafka.** The reasons are reliability and learning, and most of the reliability comes from the **outbox and the claim**, not from Kafka itself; Redis Streams could also redeliver.
+
+Known limits:
+
+- **At least once.** The same plan can be sent to the LLM more than once (after a crash or a failed write): at most 3 claims per request, so up to about 9 LLM attempts. Only one result is stored.
+- Local Kafka is **one broker with one replica**: no failover, no authentication, no TLS (the host port is bound to `127.0.0.1`).
+- The **Redis mode, still the default, keeps its task-loss defect.**
+- Consumer crashes are **simulated in tests** (an `Error` that stops the listener without committing); no process was killed. The recovery times that follow from the settings (about 45 seconds for a redelivery, about 7 minutes through the sweeper) were not measured.
+- While the LLM is down, plans in a partition wait in line, each for up to about 186 seconds before `FAILED`.
+- Raising `LLM_REQUEST_TIMEOUT` above about 90 seconds breaks the relation with the consumer's 5-minute poll interval; nothing checks this at startup.
+- **Not built:** result events (completed/failed topics), Kafka metrics, Grafana panels for Kafka, and alerts on consumer lag or dead letters.
 
 ## Workflow
 
@@ -615,8 +760,8 @@ See the root `.env.example` for authentication, database and monitoring override
    - If warning → user can acknowledge (`confirm=true`) and continue
    - If error → user must fix the issue
 4. Order is saved to the database and a CarePlan is queued
-5. `CarePlanWorker` picks up the job asynchronously
-6. Worker calls the LLM to generate the care plan
+5. The Redis worker (default) or the Kafka consumer picks up the job asynchronously
+6. It calls the LLM to generate the care plan
 7. Care plan is saved to the database
 8. Frontend polls `GET /api/v1/orders/{id}/status` and renders the result once `COMPLETED`
 9. Employees can download the care plan; pharmacists can additionally regenerate/replace it
@@ -626,7 +771,8 @@ See the root `.env.example` for authentication, database and monitoring override
 ```text
 backend/src/main/java/com/page24/backend
 ├── controller/      # REST controllers: HTTP request/response boundary
-├── service/         # Business logic, queueing, workers, LLM calls
+├── service/         # Business logic, queueing, workers, Kafka consumer, LLM calls
+├── outbox/          # Transactional outbox: table access, sender, clean-up (Kafka mode)
 ├── repository/      # Spring Data JPA repositories
 ├── entity/          # JPA entities
 ├── dto/             # Request/response DTOs and mappers
@@ -634,7 +780,11 @@ backend/src/main/java/com/page24/backend
 ├── intake/          # Multi-source intake adapters
 ├── validation/      # Shared validators (NPI, MRN, ICD-10)
 ├── aws/lambda/      # AWS Lambda / SQS practice code
-└── config/          # Web and Redis configuration
+├── security/        # Spring Security config, Keycloak role mapping, audit trail
+├── batch/           # Spring Batch setup only; no jobs defined yet
+└── config/          # Web, Redis, Kafka and async configuration
+
+backend/src/main/resources/db/migration/   # Flyway migrations (V4 outbox, V5 claim columns)
 
 frontend/src
 ├── components/      # Form, modal, and UI components
@@ -655,6 +805,9 @@ Important entry points:
 - Order business logic (validation + duplicate detection): `backend/src/main/java/com/page24/backend/service/OrderService.java`
 - Background worker: `backend/src/main/java/com/page24/backend/service/CarePlanWorker.java`
 - Care plan generation: `backend/src/main/java/com/page24/backend/service/CarePlanGenerationService.java`
+- Kafka queue (writes the outbox): `backend/src/main/java/com/page24/backend/service/KafkaCarePlanQueue.java`
+- Outbox sender: `backend/src/main/java/com/page24/backend/outbox/OutboxRelay.java`
+- Kafka consumer and its processing steps: `backend/src/main/java/com/page24/backend/service/CarePlanKafkaConsumer.java`, `CarePlanProcessor.java`
 - Frontend entry: `frontend/src/main.tsx`
 
 ## Authenticated monitoring setup
@@ -691,7 +844,7 @@ Spring Boot Actuator exposes Micrometer's default metrics at:
 http://localhost:8080/actuator/prometheus
 ```
 
-There is no custom business-metric layer yet (e.g. per-order or per-care-plan counters) — only Spring Boot/Micrometer's default HTTP and JVM instrumentation.
+There is no custom business-metric layer yet (e.g. per-order or per-care-plan counters) — only Spring Boot/Micrometer's default HTTP and JVM instrumentation. No Kafka metrics, Grafana panel or alert on consumer lag or dead letters has been set up.
 
 ### Prometheus Queries (PromQL)
 
