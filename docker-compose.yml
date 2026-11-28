@@ -143,7 +143,7 @@ services:
       SPRING_REDIS_HOST: redis
       SPRING_REDIS_PORT: 6379
       # redis (default) or kafka. Set it in the shell that runs docker compose (or in a .env file next to this
-      # file); the value here takes precedence over one in backend/.env. kafka mode does not generate care plans yet.
+      # file); the value here takes precedence over one in backend/.env.
       CAREPLAN_QUEUE_TYPE: ${CAREPLAN_QUEUE_TYPE:-redis}
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       # Local demo only: serve /v3/api-docs and /swagger-ui/index.html (off by default in the app)
