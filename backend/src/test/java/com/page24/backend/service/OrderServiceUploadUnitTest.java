@@ -3,6 +3,7 @@ package com.page24.backend.service;
 import com.page24.backend.dto.OrderMapper;
 import com.page24.backend.dto.OrderResponse;
 import com.page24.backend.entity.CarePlan;
+import com.page24.backend.entity.CarePlanVersion;
 import com.page24.backend.entity.Order;
 import com.page24.backend.entity.Patient;
 import com.page24.backend.entity.Provider;
@@ -38,6 +39,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -54,6 +56,7 @@ class OrderServiceUploadUnitTest {
     @Mock private OrderRepository orderRepository;
     @Mock private CarePlanRepository carePlanRepository;
     @Mock private CarePlanQueue carePlanQueue;
+    @Mock private CarePlanVersionRecorder versionRecorder;
 
     @Spy private OrderMapper orderMapper = new OrderMapper();
 
@@ -77,7 +80,7 @@ class OrderServiceUploadUnitTest {
     }
 
     @Test
-    @DisplayName("Pasted text only -> care plan becomes COMPLETED, uploaded, error cleared, both entities saved")
+    @DisplayName("Pasted text only -> care plan becomes COMPLETED, uploaded, error cleared, both entities saved, one version")
     void replacesTheCarePlanWithPastedText() {
         givenOrderAndCarePlanExist();
 
@@ -88,7 +91,7 @@ class OrderServiceUploadUnitTest {
         assertThat(carePlan.isUploaded()).isTrue();
         assertThat(carePlan.getErrorMessage()).isNull();
         assertThat(order.getUpdatedBySubject()).isEqualTo("system");
-        verify(carePlanRepository).save(carePlan);
+        verify(versionRecorder).saveAndRecord(carePlan, CarePlanVersion.Source.UPLOADED, "system");
         verify(orderRepository).save(order);
         assertThat(response.getStatus()).isEqualTo("COMPLETED");
         assertThat(response.getCarePlanContent()).isEqualTo("Reviewed care plan");
@@ -139,7 +142,7 @@ class OrderServiceUploadUnitTest {
         assertThat(carePlan.getContent()).isEqualTo(text);
         assertThat(carePlan.getStatus()).isEqualTo(CarePlan.Status.COMPLETED);
         assertThat(carePlan.isUploaded()).isTrue();
-        verify(carePlanRepository).save(carePlan);
+        verify(versionRecorder).saveAndRecord(carePlan, CarePlanVersion.Source.UPLOADED, "system");
     }
 
     @Test
@@ -225,6 +228,7 @@ class OrderServiceUploadUnitTest {
         assertThat(carePlan.getContent()).isEqualTo("old content");
         verify(carePlanRepository, never()).save(any(CarePlan.class));
         verify(orderRepository, never()).save(any(Order.class));
+        verifyNoInteractions(versionRecorder);
     }
 
     @Test
@@ -278,6 +282,7 @@ class OrderServiceUploadUnitTest {
         assertThat(carePlan.getErrorMessage()).isEqualTo("Care plan generation failed");
         verify(carePlanRepository, never()).save(any(CarePlan.class));
         verify(orderRepository, never()).save(any(Order.class));
+        verifyNoInteractions(versionRecorder);
     }
 
     private static Order order(Long id) {

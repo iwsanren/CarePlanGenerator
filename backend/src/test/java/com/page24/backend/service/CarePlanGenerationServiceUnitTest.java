@@ -1,6 +1,7 @@
 package com.page24.backend.service;
 
 import com.page24.backend.entity.CarePlan;
+import com.page24.backend.entity.CarePlanVersion;
 import com.page24.backend.entity.Order;
 import com.page24.backend.entity.Patient;
 import com.page24.backend.entity.Provider;
@@ -49,6 +50,7 @@ class CarePlanGenerationServiceUnitTest {
     @Mock private LLMAdapterFactory llmAdapterFactory;
     @Mock private BaseLLMService llmService;
     @Mock private CarePlanRepository carePlanRepository;
+    @Mock private CarePlanVersionRecorder versionRecorder;
 
     @InjectMocks private CarePlanGenerationService service;
 
@@ -66,7 +68,7 @@ class CarePlanGenerationServiceUnitTest {
     // ----- generateWithRetry -----
 
     @Test
-    @DisplayName("LLM answers -> care plan COMPLETED with the generated content, old error cleared, saved once")
+    @DisplayName("LLM answers -> care plan COMPLETED with the generated content, old error cleared, saved once with its version")
     void completesTheCarePlanWithTheGeneratedContent() {
         when(carePlanRepository.findById(CARE_PLAN_ID)).thenReturn(Optional.of(carePlan));
         when(llmAdapterFactory.getService()).thenReturn(llmService);
@@ -77,7 +79,9 @@ class CarePlanGenerationServiceUnitTest {
         assertThat(carePlan.getStatus()).isEqualTo(CarePlan.Status.COMPLETED);
         assertThat(carePlan.getContent()).isEqualTo("generated care plan");
         assertThat(carePlan.getErrorMessage()).isNull();
-        verify(carePlanRepository).save(carePlan);
+        // saved together with its version, and only that way
+        verify(versionRecorder).saveAndRecord(carePlan, CarePlanVersion.Source.GENERATED, "system");
+        verify(carePlanRepository, never()).save(any(CarePlan.class));
     }
 
     @Test
@@ -143,7 +147,7 @@ class CarePlanGenerationServiceUnitTest {
         Throwable thrown = catchThrowable(() -> service.generateWithRetry(CARE_PLAN_ID));
 
         assertThat(thrown).isInstanceOf(RuntimeException.class).hasMessageContaining("30");
-        verifyNoInteractions(llmAdapterFactory, llmService);
+        verifyNoInteractions(llmAdapterFactory, llmService, versionRecorder);
         verify(carePlanRepository, never()).save(any(CarePlan.class));
     }
 
@@ -164,6 +168,7 @@ class CarePlanGenerationServiceUnitTest {
         assertThat(carePlan.getFinishedAt()).isNull();
         assertThat(carePlan.getAttemptCount()).isNull();
         verify(carePlanRepository, never()).save(any(CarePlan.class));
+        verifyNoInteractions(versionRecorder);
     }
 
     // ----- handleAllRetriesExhausted -----
@@ -184,6 +189,8 @@ class CarePlanGenerationServiceUnitTest {
                 .doesNotContain("123456")
                 .doesNotContain("sk-secret");
         verify(carePlanRepository).save(carePlan);
+        // a failed run produces no content, so no version
+        verifyNoInteractions(versionRecorder);
     }
 
     @Test

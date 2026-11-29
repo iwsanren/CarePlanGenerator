@@ -66,11 +66,11 @@ class FlywayMigrationPostgresTest {
         // When
         MigrateResult result = flyway().migrate();
 
-        // Then: V1 to V5 ran and all are recorded as successful
+        // Then: V1 to V6 ran and all are recorded as successful
         assertThat(result.success).isTrue();
-        assertThat(result.migrationsExecuted).isEqualTo(5);
+        assertThat(result.migrationsExecuted).isEqualTo(6);
         assertThat(query("SELECT version || ':' || success FROM flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank"))
-                .containsExactly("1:true", "2:true", "3:true", "4:true", "5:true");
+                .containsExactly("1:true", "2:true", "3:true", "4:true", "5:true", "6:true");
 
         // audit_events has the expected columns, types and nullability
         assertThat(query("""
@@ -113,9 +113,9 @@ class FlywayMigrationPostgresTest {
         // pre-existing rows get the column default
         assertThat(query("SELECT created_by_subject || '/' || updated_by_subject FROM orders"))
                 .containsExactly("legacy/legacy", "legacy/legacy");
-        // history: the baseline marker (0) for the adopted schema, then V1 to V5 applied on top of it
+        // history: the baseline marker (0) for the adopted schema, then V1 to V6 applied on top of it
         assertThat(query("SELECT version FROM flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank"))
-                .containsExactly("0", "1", "2", "3", "4", "5");
+                .containsExactly("0", "1", "2", "3", "4", "5", "6");
         assertThat(batchTables()).containsExactlyElementsOf(EXPECTED_BATCH_TABLES);
     }
 
@@ -168,10 +168,10 @@ class FlywayMigrationPostgresTest {
         execute("CREATE TABLE care_plans (id BIGSERIAL PRIMARY KEY, status VARCHAR(255) NOT NULL, attempt_count INTEGER)",
                 "INSERT INTO care_plans (status, attempt_count) VALUES ('COMPLETED', 3)");
 
-        // When / Then: IF NOT EXISTS keeps the existing column and its data, and adds the missing two (V3, then V4 and V5)
+        // When / Then: IF NOT EXISTS keeps the existing column and its data, and adds the missing two (V3, then V4 to V6)
         MigrateResult result = flyway().migrate();
         assertThat(result.success).isTrue();
-        assertThat(result.migrationsExecuted).isEqualTo(3);
+        assertThat(result.migrationsExecuted).isEqualTo(4);
         assertThat(timingColumns("care_plans")).containsExactlyElementsOf(TIMING_COLUMNS);
         assertThat(query("SELECT attempt_count::text FROM care_plans")).containsExactly("3");
     }
@@ -203,9 +203,9 @@ class FlywayMigrationPostgresTest {
         // When
         MigrateResult result = flyway().migrate();
 
-        // Then: V2 to V5 ran (V3 is a no-op here: there is no care_plans table), V1 data is untouched
+        // Then: V2 to V6 ran (V3 is a no-op here: there is no care_plans table), V1 data is untouched
         assertThat(result.success).isTrue();
-        assertThat(result.migrationsExecuted).isEqualTo(4);
+        assertThat(result.migrationsExecuted).isEqualTo(5);
         assertThat(batchTables()).containsExactlyElementsOf(EXPECTED_BATCH_TABLES);
         assertThat(query("SELECT actor_subject FROM audit_events")).containsExactly("user-1");
     }
@@ -301,9 +301,9 @@ class FlywayMigrationPostgresTest {
         // When
         MigrateResult result = flyway().migrate();
 
-        // Then: V4 and V5 ran, the outbox is there and empty (nothing is back-filled), existing rows keep their data
+        // Then: V4 to V6 ran, the outbox is there and empty (nothing is back-filled), existing rows keep their data
         assertThat(result.success).isTrue();
-        assertThat(result.migrationsExecuted).isEqualTo(2);
+        assertThat(result.migrationsExecuted).isEqualTo(3);
         assertThat(query("SELECT count(*)::text FROM outbox_event")).containsExactly("0");
         assertThat(query("SELECT status FROM care_plans ORDER BY id")).containsExactly("PENDING", "COMPLETED");
         assertThat(query("SELECT actor_subject FROM audit_events")).containsExactly("user-1");
@@ -319,7 +319,7 @@ class FlywayMigrationPostgresTest {
         MigrateResult result = flyway().migrate();
 
         assertThat(result.success).isTrue();
-        assertThat(result.migrationsExecuted).isEqualTo(1);
+        assertThat(result.migrationsExecuted).isEqualTo(2);
         assertThat(query("""
                 SELECT column_name || ' ' || data_type || ' ' || is_nullable || ' ' || coalesce(column_default, 'null')
                 FROM information_schema.columns
@@ -334,6 +334,115 @@ class FlywayMigrationPostgresTest {
                 SELECT claim_token || ':' || reclaim_count || ':' || (claimed_event_id IS NULL)
                        || ':' || (lease_expires_at IS NULL) FROM care_plans ORDER BY id"""))
                 .containsExactly("0:0:true:true", "0:0:true:true", "0:0:true:true");
+    }
+
+    @Test
+    @DisplayName("V6 on an empty database creates care_plan_versions with its constraints, without a foreign key yet")
+    void v6CreatesTheVersionTableOnAnEmptyDatabase() throws SQLException {
+        flyway().migrate();
+
+        assertThat(query("""
+                SELECT column_name || ' ' || data_type || ' ' || is_nullable
+                FROM information_schema.columns
+                WHERE table_name = 'care_plan_versions'
+                ORDER BY ordinal_position"""))
+                .containsExactly(
+                        "id bigint NO",
+                        "care_plan_id bigint NO",
+                        "version_no integer NO",
+                        "source character varying NO",
+                        "content text NO",
+                        "created_by_subject character varying NO",
+                        "created_at timestamp with time zone NO");
+        // care_plans does not exist, so there is nothing to reference (Hibernate adds the key later)
+        assertThat(query("""
+                SELECT conname FROM pg_constraint
+                WHERE conrelid = 'care_plan_versions'::regclass AND contype = 'f'""")).isEmpty();
+
+        String insert = """
+                INSERT INTO care_plan_versions (care_plan_id, version_no, source, content, created_by_subject)
+                VALUES (1, %d, '%s', 'text', 'system')""";
+        execute(insert.formatted(1, "GENERATED"));
+        assertThatThrownBy(() -> execute(insert.formatted(1, "UPLOADED")))
+                .isInstanceOf(SQLException.class)
+                .hasMessageContaining("uk_care_plan_versions_number");
+        assertThatThrownBy(() -> execute(insert.formatted(2, "IMPORTED")))
+                .isInstanceOf(SQLException.class)
+                .hasMessageContaining("ck_care_plan_versions_source");
+    }
+
+    @Test
+    @DisplayName("V6 on a database with care plans: each content becomes version 1, with who and when")
+    void v6BackfillsExistingContentAsVersionOne() throws SQLException {
+        // Given: orders and care plans from before V6, including a row where nothing about who or when is known
+        execute("CREATE TABLE orders (id BIGINT PRIMARY KEY, updated_by_subject VARCHAR(255))",
+                """
+                CREATE TABLE care_plans (
+                    id BIGINT PRIMARY KEY,
+                    order_id BIGINT NOT NULL,
+                    status VARCHAR(255) NOT NULL,
+                    content TEXT,
+                    is_uploaded BOOLEAN NOT NULL DEFAULT false,
+                    finished_at TIMESTAMP,
+                    updated_at TIMESTAMP,
+                    created_at TIMESTAMP)""",
+                "INSERT INTO orders (id, updated_by_subject) VALUES (1, 'user-a'), (2, 'user-b'), (3, NULL), (4, 'u')",
+                """
+                INSERT INTO care_plans (id, order_id, status, content, is_uploaded, finished_at, updated_at, created_at)
+                VALUES
+                  (1, 1, 'COMPLETED', 'generated text', false,
+                      '2026-01-03 10:00:00', '2026-01-02 10:00:00', '2026-01-01 10:00:00'),
+                  (2, 2, 'COMPLETED', 'uploaded text', true,
+                      NULL, '2026-02-02 10:00:00', '2026-02-01 10:00:00'),
+                  (3, 3, 'COMPLETED', 'uploaded, nothing known', true, NULL, NULL, NULL),
+                  (4, 4, 'PENDING', NULL, false, NULL, NULL, '2026-03-01 10:00:00'),
+                  (5, 1, 'COMPLETED', 'only created', false, NULL, NULL, '2026-04-01 10:00:00')""");
+
+        // When
+        assertThat(flyway().migrate().success).isTrue();
+
+        // Then: the plan without content has no version; unknown uploader is 'legacy', generated is 'system'
+        assertThat(query("""
+                SELECT care_plan_id || '|' || version_no || '|' || source || '|' || content || '|' || created_by_subject
+                FROM care_plan_versions ORDER BY care_plan_id"""))
+                .containsExactly(
+                        "1|1|GENERATED|generated text|system",
+                        "2|1|UPLOADED|uploaded text|user-b",
+                        "3|1|UPLOADED|uploaded, nothing known|legacy",
+                        "5|1|GENERATED|only created|system");
+        // finished_at first, then updated_at, then created_at
+        assertThat(query("""
+                SELECT (created_at = CASE care_plan_id
+                            WHEN 1 THEN TIMESTAMP '2026-01-03 10:00:00'
+                            WHEN 2 THEN TIMESTAMP '2026-02-02 10:00:00'
+                            WHEN 5 THEN TIMESTAMP '2026-04-01 10:00:00' END)::text
+                FROM care_plan_versions WHERE care_plan_id <> 3 ORDER BY care_plan_id"""))
+                .containsExactly("true", "true", "true");
+        // with none of them: the time of the migration
+        assertThat(query("""
+                SELECT (created_at > now() - INTERVAL '5 minutes')::text
+                FROM care_plan_versions WHERE care_plan_id = 3""")).containsExactly("true");
+        // the key exists and cascades
+        assertThat(query("""
+                SELECT constraint_name || ' ' || delete_rule FROM information_schema.referential_constraints
+                WHERE constraint_name = 'fk_care_plan_versions_care_plan'"""))
+                .containsExactly("fk_care_plan_versions_care_plan CASCADE");
+        execute("DELETE FROM care_plans WHERE id = 1");
+        assertThat(query("SELECT count(*)::text FROM care_plan_versions")).containsExactly("3");
+    }
+
+    @Test
+    @DisplayName("V6 on an old care_plans table without is_uploaded and timing columns still copies the content")
+    void v6ToleratesColumnsThatHibernateHasNotAddedYet() throws SQLException {
+        execute("CREATE TABLE orders (id BIGINT PRIMARY KEY, medication_name VARCHAR(255))",
+                "CREATE TABLE care_plans (id BIGINT PRIMARY KEY, order_id BIGINT, status VARCHAR(255), content TEXT)",
+                "INSERT INTO orders (id) VALUES (1)",
+                "INSERT INTO care_plans VALUES (1, 1, 'COMPLETED', 'old text')");
+
+        assertThat(flyway().migrate().success).isTrue();
+
+        assertThat(query("SELECT version_no || '|' || source || '|' || created_by_subject FROM care_plan_versions"))
+                .containsExactly("1|GENERATED|system");
     }
 
     private Flyway flyway() {

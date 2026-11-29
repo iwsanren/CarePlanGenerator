@@ -1,10 +1,12 @@
 package com.page24.backend.service;
 
+import com.page24.backend.entity.CarePlanVersion;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.util.List;
@@ -24,6 +26,7 @@ import java.util.UUID;
 public class CarePlanClaimRepository {
 
     private final JdbcTemplate jdbcTemplate;
+    private final CarePlanVersionRecorder versionRecorder;
 
     /**
      * Takes the plan for generation if it is PENDING, or if it is PROCESSING and may be taken over: by the same
@@ -61,14 +64,23 @@ public class CarePlanClaimRepository {
         return states.isEmpty() ? null : states.get(0);
     }
 
-    /** Writes the generated content, only for the current owner. */
+    /**
+     * Writes the generated content and its version, only for the current owner. One transaction: a caller whose claim
+     * is no longer current updates no row and records no version.
+     */
+    @Transactional
     public boolean complete(long carePlanId, int claimToken, String content, int attempts) {
-        return jdbcTemplate.update("""
+        boolean written = jdbcTemplate.update("""
                 UPDATE care_plans
                    SET status = 'COMPLETED', content = ?, error_message = NULL,
                        finished_at = now(), attempt_count = ?, lease_expires_at = NULL, updated_at = now()
                  WHERE id = ? AND status = 'PROCESSING' AND claim_token = ?""",
                 content, attempts, carePlanId, claimToken) == 1;
+        if (written) {
+            versionRecorder.record(
+                    carePlanId, content, CarePlanVersion.Source.GENERATED, CarePlanVersionRecorder.SYSTEM_ACTOR);
+        }
+        return written;
     }
 
     /** Records that the generation gave up, only for the current owner. */

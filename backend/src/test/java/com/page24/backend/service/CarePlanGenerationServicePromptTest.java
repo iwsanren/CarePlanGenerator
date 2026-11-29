@@ -15,7 +15,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class CarePlanGenerationServicePromptTest {
 
-    private final CarePlanGenerationService service = new CarePlanGenerationService(null, null);
+    private final CarePlanGenerationService service = new CarePlanGenerationService(null, null, null);
 
     @Test
     void includesAllSectionHeadersWhenEveryFieldIsPresent() {

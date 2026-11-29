@@ -9,6 +9,7 @@ import com.page24.backend.dto.OrderResponse;
 import com.page24.backend.dto.PagedOrderResponse;
 import com.page24.backend.dto.Warning;
 import com.page24.backend.entity.CarePlan;
+import com.page24.backend.entity.CarePlanVersion;
 import com.page24.backend.entity.Order;
 import com.page24.backend.entity.Patient;
 import com.page24.backend.entity.Provider;
@@ -70,6 +71,7 @@ public class OrderService {
     private final CarePlanRepository carePlanRepository;
     private final CarePlanQueue carePlanQueue;
     private final OrderMapper orderMapper;
+    private final CarePlanVersionRecorder versionRecorder;
 
     /**
      * Creates an order by finding or creating the patient and provider, creating the
@@ -310,7 +312,7 @@ public class OrderService {
         carePlan.clearGenerationTiming();
         order.setUpdatedBySubject(Actor.subject());
         orderRepository.save(order);
-        carePlanRepository.save(carePlan);
+        versionRecorder.saveAndRecord(carePlan, CarePlanVersion.Source.UPLOADED, Actor.subject());
 
         return orderMapper.toResponse(order, carePlan);
     }

@@ -1,6 +1,7 @@
 package com.page24.backend.service;
 
 import com.page24.backend.entity.CarePlan;
+import com.page24.backend.entity.CarePlanVersion;
 import com.page24.backend.entity.Order;
 import com.page24.backend.entity.Patient;
 import com.page24.backend.entity.Provider;
@@ -22,6 +23,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -31,7 +33,7 @@ import static org.mockito.Mockito.when;
  * so {@code attempt_count} is proven against what Spring Retry really does, not against a hand-built context.
  *
  * These tests wait for the real back-off (2 s after the first failure, 4 s after the second), so the whole class
- * takes about 12 seconds. Only the LLM and the repository are mocks.
+ * takes about 12 seconds. Only the LLM, the repository and the version recorder are mocks.
  */
 @SpringJUnitConfig(CarePlanGenerationServiceRetryTest.RetryConfig.class)
 class CarePlanGenerationServiceRetryTest {
@@ -47,6 +49,7 @@ class CarePlanGenerationServiceRetryTest {
     @MockitoBean private LLMAdapterFactory llmAdapterFactory;
     @MockitoBean private BaseLLMService llmService;
     @MockitoBean private CarePlanRepository carePlanRepository;
+    @MockitoBean private CarePlanVersionRecorder versionRecorder;
 
     @Autowired private CarePlanGenerationService service;
 
@@ -55,7 +58,7 @@ class CarePlanGenerationServiceRetryTest {
 
     @BeforeEach
     void setUp() {
-        Mockito.reset(llmAdapterFactory, llmService, carePlanRepository);
+        Mockito.reset(llmAdapterFactory, llmService, carePlanRepository, versionRecorder);
         carePlan = new CarePlan();
         carePlan.setId(CARE_PLAN_ID);
         carePlan.setOrder(order());
@@ -92,6 +95,8 @@ class CarePlanGenerationServiceRetryTest {
         assertThat(carePlan.getStatus()).isEqualTo(CarePlan.Status.COMPLETED);
         assertThat(carePlan.getContent()).isEqualTo("plan");
         assertThat(carePlan.getAttemptCount()).isEqualTo(3);
+        // two failed attempts and one success make one version, not three
+        verify(versionRecorder, times(1)).saveAndRecord(carePlan, CarePlanVersion.Source.GENERATED, "system");
         assertThat(carePlan.getFinishedAt()).isNotNull();
         // finished_at - started_at is wall-clock time: it contains both back-off sleeps (6 s in total).
         assertThat(Duration.between(startedAt, carePlan.getFinishedAt()))
@@ -108,6 +113,7 @@ class CarePlanGenerationServiceRetryTest {
 
         assertThat(carePlan.getStatus()).isEqualTo(CarePlan.Status.FAILED);
         assertThat(carePlan.getErrorMessage()).isEqualTo("LLM service unavailable");
+        verify(versionRecorder, never()).saveAndRecord(any(), any(), any());
         assertThat(carePlan.getAttemptCount()).isEqualTo(3);
         assertThat(carePlan.getFinishedAt()).isNotNull();
         assertThat(Duration.between(startedAt, carePlan.getFinishedAt()))
