@@ -225,6 +225,7 @@ class QueueCrashLossRedisTest {
             OrderService.class,
             com.page24.backend.dto.OrderMapper.class,
             CarePlanGenerationService.class,
+            CarePlanVersionRecorder.class,
             LLMAdapterFactory.class
     })
     static class TestApplication {

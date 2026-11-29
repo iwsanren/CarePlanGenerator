@@ -1,6 +1,7 @@
 package com.page24.backend.service;
 
 import com.page24.backend.entity.CarePlan;
+import com.page24.backend.entity.CarePlanVersion;
 import com.page24.backend.entity.Order;
 import com.page24.backend.repository.CarePlanRepository;
 import com.page24.backend.entity.Patient;
@@ -43,6 +44,7 @@ public class CarePlanGenerationService {
     // Business code selects the active provider through the factory instead of depending directly on OpenAI or Claude.
     private final LLMAdapterFactory llmAdapterFactory;
     private final CarePlanRepository carePlanRepository;
+    private final CarePlanVersionRecorder versionRecorder;
 
     /**
      * Generates a Care Plan with the LLM and automatically retries failures.
@@ -83,7 +85,9 @@ public class CarePlanGenerationService {
         carePlan.setErrorMessage(null);
         // Inside a retry, the context knows how many attempts failed before this one.
         carePlan.markFinished(LocalDateTime.now(), RetryAttempts.current());
-        carePlanRepository.save(carePlan);
+        // One transaction for the result and its version; the LLM call above is outside it.
+        versionRecorder.saveAndRecord(
+                carePlan, CarePlanVersion.Source.GENERATED, CarePlanVersionRecorder.SYSTEM_ACTOR);
 
         log.info("✅ Care Plan generation completed (carePlanId={})", carePlanId);
     }

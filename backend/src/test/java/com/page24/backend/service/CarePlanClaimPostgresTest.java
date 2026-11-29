@@ -406,7 +406,8 @@ class CarePlanClaimPostgresTest {
     })
     @EntityScan("com.page24.backend.entity")
     @EnableJpaRepositories("com.page24.backend.repository")
-    @Import({OrderService.class, OrderMapper.class, CarePlanClaimRepository.class, OutboxRepository.class})
+    @Import({OrderService.class, OrderMapper.class, CarePlanClaimRepository.class, OutboxRepository.class,
+            CarePlanVersionRecorder.class})
     static class TestApplication {
 
         @Bean

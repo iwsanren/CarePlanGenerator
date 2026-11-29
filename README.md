@@ -86,6 +86,7 @@ These screenshots show role-based UI controls. Spring Security independently enf
 - ✅ LLM-powered care plan generation (OpenAI / Anthropic Claude / local mock)
 - ✅ Async processing through a Redis queue (default) or Kafka with a transactional outbox, plus a polling API for generation status
 - ✅ Care plan download, regenerate, and manual upload
+- ✅ Care plan version history: every successful generation and upload is kept and can be read through the API
 - ✅ Adapter Pattern for ingesting orders from different external sources (JSON, XML, CSV)
 - ✅ CSV export/reporting endpoints and standalone Patient/Provider CRUD APIs
 - ✅ Keycloak login (Authorization Code + PKCE S256), JWT validation and role-based authorization (assistant / pharmacist)
@@ -303,9 +304,19 @@ POST /api/v1/orders/{id}/careplan/upload
 
 # Download a completed care plan as a text file
 GET /api/v1/orders/{id}/careplan/download
+
+# Version history: the list (no content), then one version with its content
+GET /api/v1/orders/{id}/careplan/versions
+GET /api/v1/orders/{id}/careplan/versions/{versionNo}
 ```
 
 `regenerate` and `careplan/upload` return a business error while a generation is already `PROCESSING` for that order. `careplan/download` returns a business error unless the care plan is `COMPLETED`.
+
+#### Care plan versions
+
+Every successful generation and every upload adds a version: number (1, 2, 3, … per care plan), `source` (`GENERATED` or `UPLOADED`), `createdAt`, `createdBy` (the uploader's account id, or `system` for generated content) and the content. The version is written in the same transaction as the content; a failed generation, or a Kafka result whose claim is no longer current, adds none. Regenerating clears the current content and keeps the earlier versions. Assistants and pharmacists can read them, as they can read the care plan. Versions are deleted together with their care plan (when a patient is deleted).
+
+When an existing database is upgraded, the content each care plan holds at that moment becomes version 1; earlier contents were overwritten and cannot be recovered. Comparing two versions is not implemented yet.
 
 #### Listing and searching orders
 
@@ -574,6 +585,8 @@ docker compose logs -f kafka      # Kafka logs
 docker compose restart backend
 ```
 
+Neither the database log (`log_error_verbosity=terse` on the `postgres` service) nor the backend log (`logServerErrorDetail=false`) contains PostgreSQL's error `DETAIL`, which repeats the values of a rejected row; the error message and the constraint name remain. The database log still records the text of a failed statement, so do not type real patient values into SQL by hand.
+
 ## Environment Variables
 
 See the root `.env.example` for authentication, database and monitoring overrides, and `backend/.env.example` for optional LLM/host-run settings. Root Compose sets the internal datasource, Redis, Kafka and JWKS addresses explicitly; the browser-facing issuer remains the public Keycloak URL.
@@ -784,7 +797,7 @@ backend/src/main/java/com/page24/backend
 ├── batch/           # Spring Batch setup only; no jobs defined yet
 └── config/          # Web, Redis, Kafka and async configuration
 
-backend/src/main/resources/db/migration/   # Flyway migrations (V4 outbox, V5 claim columns)
+backend/src/main/resources/db/migration/   # Flyway migrations (V4 outbox, V5 claim columns, V6 care plan versions)
 
 frontend/src
 ├── components/      # Form, modal, and UI components

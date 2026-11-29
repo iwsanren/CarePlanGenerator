@@ -1,6 +1,7 @@
 package com.page24.backend.service;
 
 import com.page24.backend.entity.CarePlan;
+import com.page24.backend.entity.CarePlanVersion;
 import com.page24.backend.entity.Order;
 import com.page24.backend.entity.Patient;
 import com.page24.backend.entity.Provider;
@@ -32,6 +33,7 @@ public class DataInitializationService implements CommandLineRunner {
     private final ProviderRepository providerRepository;
     private final OrderRepository orderRepository;
     private final CarePlanRepository carePlanRepository;
+    private final CarePlanVersionRecorder versionRecorder;
 
     @Override
     @Transactional
@@ -183,7 +185,9 @@ public class DataInitializationService implements CommandLineRunner {
         carePlan.setOrder(order);
         carePlan.setStatus(status);
         carePlan.setContent(content);
-        carePlanRepository.save(carePlan);
+        // Sample content gets a version like any other; a plan without content gets none.
+        versionRecorder.saveAndRecord(
+                carePlan, CarePlanVersion.Source.GENERATED, CarePlanVersionRecorder.SYSTEM_ACTOR);
     }
 
     private String generateSampleCarePlan(String medication) {

@@ -44,6 +44,8 @@ services:
   postgres:
     image: postgres:15-alpine
     container_name: careplan-postgres
+    # No error DETAIL lines in the server log: they repeat a rejected row's values (patient names, MRNs, plan content).
+    command: ["postgres", "-c", "log_error_verbosity=terse"]
     environment:
       POSTGRES_DB: careplan
       POSTGRES_USER: careplan_user
