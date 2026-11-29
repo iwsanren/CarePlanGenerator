@@ -585,6 +585,8 @@ docker compose logs -f kafka      # Kafka logs
 docker compose restart backend
 ```
 
+Neither the database log (`log_error_verbosity=terse` on the `postgres` service) nor the backend log (`logServerErrorDetail=false`) contains PostgreSQL's error `DETAIL`, which repeats the values of a rejected row; the error message and the constraint name remain. The database log still records the text of a failed statement, so do not type real patient values into SQL by hand.
+
 ## Environment Variables
 
 See the root `.env.example` for authentication, database and monitoring overrides, and `backend/.env.example` for optional LLM/host-run settings. Root Compose sets the internal datasource, Redis, Kafka and JWKS addresses explicitly; the browser-facing issuer remains the public Keycloak URL.
