@@ -271,6 +271,55 @@ class IntakeControllerIntegrationTest {
         assertNothingWasCreated();
     }
 
+    @Test
+    @DisplayName("clinic-b: the allergies of the JSON are saved on the new patient")
+    void savesAllergiesFromClinicB() throws Exception {
+        mockMvc.perform(post("/api/v1/intake/clinic-b").contentType(MediaType.APPLICATION_JSON)
+                        .content(clinicJson("IVIG", "1111111111", "123456", "G70.00")))
+                .andExpect(status().isCreated());
+
+        assertThat(savedAllergies("123456")).isEqualTo("Penicillin; Sulfa");
+    }
+
+    @Test
+    @DisplayName("clinic-b: an empty or missing allergies array is \"not recorded\", not \"none\"")
+    void emptyClinicBAllergiesAreNotRecorded() throws Exception {
+        String json = clinicJson("IVIG", "1111111111", "123456", "G70.00")
+                .replace("[\"Penicillin\", \"Sulfa\"]", "[]");
+
+        mockMvc.perform(post("/api/v1/intake/clinic-b").contentType(MediaType.APPLICATION_JSON).content(json))
+                .andExpect(status().isCreated());
+
+        assertThat(savedAllergies("123456")).isNull();
+    }
+
+    @Test
+    @DisplayName("pharma-corp: the allergy section of the XML is saved on the new patient")
+    void savesAllergiesFromPharmaCorp() throws Exception {
+        String xml = pharmaXml("IVIG", "1111111111", "123456", "G70.00").replace("<MedicationHistory>",
+                "<AllergyInformation><HasKnownAllergies>true</HasKnownAllergies><AllergyList>"
+                        + "<Allergy>Penicillin</Allergy></AllergyList></AllergyInformation><MedicationHistory>");
+
+        mockMvc.perform(post("/api/v1/intake/pharma-corp").contentType(MediaType.APPLICATION_XML).content(xml))
+                .andExpect(status().isCreated());
+
+        assertThat(savedAllergies("123456")).isEqualTo("Penicillin");
+    }
+
+    @Test
+    @DisplayName("hospital-d: the CSV format has no allergy column, so nothing is recorded")
+    void hospitalDHasNoAllergies() throws Exception {
+        mockMvc.perform(post("/api/v1/intake/hospital-d").contentType("text/csv")
+                        .content(hospitalDCsv("IVIG", "1111111111", "123456", "G70.00")))
+                .andExpect(status().isCreated());
+
+        assertThat(savedAllergies("123456")).isNull();
+    }
+
+    private String savedAllergies(String mrn) {
+        return patientRepository.findByMrn(mrn).orElseThrow().getAllergies();
+    }
+
     private void assertNothingWasCreated() {
         assertThat(orderRepository.count()).as("no order is saved for a rejected request").isZero();
         verify(queueService, never()).enqueue(anyLong());

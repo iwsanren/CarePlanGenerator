@@ -1,6 +1,7 @@
 package com.page24.backend.intake;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.page24.backend.allergy.AllergyText;
 import com.fasterxml.jackson.core.JsonLocation;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.exc.StreamReadException;
@@ -105,6 +106,7 @@ public class ClinicBAdapter implements BaseIntakeAdapter<ClinicBAdapter.ClinicBP
             patient.setMrn(sourceDto.getPt().getMrn());
             patient.setDateOfBirth(parseDateOfBirth(sourceDto.getPt().getDob()));
         }
+        patient.setAllergies(AllergyText.join(sourceDto.getAllergies()));
         order.setPatient(patient);
 
         InternalOrder.Provider provider = new InternalOrder.Provider();

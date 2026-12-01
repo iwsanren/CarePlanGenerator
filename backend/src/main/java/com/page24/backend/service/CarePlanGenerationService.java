@@ -1,9 +1,11 @@
 package com.page24.backend.service;
 
+import com.page24.backend.allergy.AllergyText;
 import com.page24.backend.entity.CarePlan;
 import com.page24.backend.entity.CarePlanVersion;
 import com.page24.backend.entity.Order;
 import com.page24.backend.repository.CarePlanRepository;
+import com.page24.backend.repository.OrderRepository;
 import com.page24.backend.entity.Patient;
 import com.page24.backend.entity.Provider;
 import java.time.LocalDateTime;
@@ -45,6 +47,7 @@ public class CarePlanGenerationService {
     private final LLMAdapterFactory llmAdapterFactory;
     private final CarePlanRepository carePlanRepository;
     private final CarePlanVersionRecorder versionRecorder;
+    private final OrderRepository orderRepository;
 
     /**
      * Generates a Care Plan with the LLM and automatically retries failures.
@@ -131,7 +134,9 @@ public class CarePlanGenerationService {
                 "Date of Birth: " + orNotProvided(patient.getDateOfBirth()),
                 "Sex: " + orNotProvided(patient.getSex()),
                 "Weight: " + (patient.getWeightKg() != null ? patient.getWeightKg() + " kg" : "Not provided"),
-                "Allergies: " + orNotDocumented(patient.getAllergies()),
+                // The record together with what orders reported that was never written to it.
+                "Allergies: " + orNotDocumented(AllergyText.combine(
+                        patient.getAllergies(), orderRepository.findReportedAllergies(patient.getId()))),
                 "",
                 "## REFERRING PROVIDER",
                 "Name: " + provider.getName(),

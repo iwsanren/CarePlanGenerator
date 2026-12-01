@@ -24,6 +24,14 @@ describe('DuplicateWarningModal', () => {
       expect(screen.getByText('Informational warning')).toHaveClass('bg-blue-50')
     })
 
+    it('uses a neutral title when there is an allergy warning, which is not about duplicates', () => {
+      const allergy = { code: 'PATIENT_ALLERGY_MISMATCH', message: 'Allergies differ', actionRequired: true }
+      render(<DuplicateWarningModal open warnings={[allergy, ...warnings]} onClose={vi.fn()} />)
+
+      expect(screen.getByRole('heading', { name: 'Please review before continuing' })).toBeInTheDocument()
+      expect(screen.queryByText('Possible duplicate detected')).not.toBeInTheDocument()
+    })
+
     it('Cancel calls onClose, Continue Anyway calls onConfirm', async () => {
       const onClose = vi.fn()
       const onConfirm = vi.fn()

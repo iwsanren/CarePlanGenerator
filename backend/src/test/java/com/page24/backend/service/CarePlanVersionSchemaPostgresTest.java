@@ -85,7 +85,10 @@ class CarePlanVersionSchemaPostgresTest {
         }
         // Back to the state before this change: the tables and data of the application, no versions, V6 not run.
         jdbc.execute("DROP TABLE care_plan_versions");
-        jdbc.update("DELETE FROM flyway_schema_history WHERE version = '6'");
+        // V6 and everything after it, or Flyway refuses to run a migration below one already applied. The later
+        // migrations can run a second time.
+        jdbc.update("DELETE FROM flyway_schema_history WHERE installed_rank >= "
+                + "(SELECT installed_rank FROM flyway_schema_history WHERE version = '6')");
 
         try (ConfigurableApplicationContext upgraded = start()) {
             assertOneForeignKeyThatCascades();

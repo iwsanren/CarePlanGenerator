@@ -8,6 +8,8 @@ import com.page24.backend.dto.OrderListItemResponse;
 import com.page24.backend.dto.OrderResponse;
 import com.page24.backend.dto.PagedOrderResponse;
 import com.page24.backend.dto.Warning;
+import com.page24.backend.allergy.AllergyText;
+import com.page24.backend.allergy.ExistingPatientAllergies;
 import com.page24.backend.entity.CarePlan;
 import com.page24.backend.entity.CarePlanVersion;
 import com.page24.backend.entity.Order;
@@ -36,6 +38,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -187,6 +190,24 @@ public class OrderService {
             }
         }
 
+        // Only a confirmed duplicate warning marks the order; the allergy warnings added below must not.
+        boolean duplicateNeedsConfirm = warnings.stream().anyMatch(Warning::actionRequired);
+
+        // ---------- 3b) Allergies entered for an existing patient (a new patient simply gets them) ----------
+        ExistingPatientAllergies allergies = patientToUse == null
+                ? ExistingPatientAllergies.UNCHANGED
+                : ExistingPatientAllergies.decide(patientToUse.getAllergies(), request.getPatientAllergies(),
+                        identityConfirmed(patientToUse, request));
+        if (allergies == ExistingPatientAllergies.KEEP_ON_ORDER_DIFFERENT) {
+            warnings.add(allergiesDiffer(true));
+        } else if (allergies == ExistingPatientAllergies.KEEP_ON_ORDER_UNCONFIRMED) {
+            warnings.add(new Warning(
+                    "PATIENT_ALLERGY_NOT_SAVED",
+                    "The entered allergies were not saved to the patient record because the patient's identity "
+                            + "could not be confirmed. They are kept with this order.",
+                    true));
+        }
+
         // ---------- 4) Confirmation gate ----------
         // If any warning needs action and the caller has not confirmed, stop here.
         boolean requiresConfirm = warnings.stream().anyMatch(Warning::actionRequired);
@@ -194,9 +215,11 @@ public class OrderService {
             Map<String, Object> detail = new LinkedHashMap<>();
             detail.put("requiresConfirm", true);
             detail.put("warnings", warnings);
+            boolean allergyWarning = warnings.stream().anyMatch(w -> w.code().startsWith("PATIENT_ALLERGY_"));
             throw new WarningException(
                     "CONFIRMATION_REQUIRED",
-                    "Potential duplicate detected. Resubmit with confirm=true to continue.",
+                    (allergyWarning ? "Review these warnings before continuing." : "Potential duplicate detected.")
+                            + " Resubmit with confirm=true to continue.",
                     detail);
         }
 
@@ -218,8 +241,9 @@ public class OrderService {
         order.setAdditionalDiagnoses(request.getAdditionalDiagnoses());
         order.setMedicationHistory(request.getMedicationHistory());
         order.setPatientRecords(request.getPatientRecords());
-        // Audit flag: true only when a human confirmed past an action-required warning.
-        order.setConfirmedNotDuplicate(requiresConfirm && Boolean.TRUE.equals(request.getConfirm()));
+        // Audit flag: true only when a human confirmed past an action-required duplicate warning.
+        order.setConfirmedNotDuplicate(duplicateNeedsConfirm && Boolean.TRUE.equals(request.getConfirm()));
+        order.setReportedAllergies(saveAllergies(allergies, patient, request, warnings));
         order = orderRepository.save(order);
 
         CarePlan carePlan = new CarePlan();
@@ -239,6 +263,52 @@ public class OrderService {
         }
         response.setRequiresConfirm(false);
         return response;
+    }
+
+    /** The name matches and the request states a date of birth equal to the patient's. */
+    private boolean identityConfirmed(Patient patient, CreateOrderRequest request) {
+        return sameText(patient.getFirstName(), request.getPatientFirstName())
+                && sameText(patient.getLastName(), request.getPatientLastName())
+                && request.getPatientDateOfBirth() != null
+                && request.getPatientDateOfBirth().equals(patient.getDateOfBirth());
+    }
+
+    /**
+     * Carries out what was decided for an existing patient's allergies.
+     *
+     * @return the value to keep on the order, or null when the record holds it
+     */
+    private String saveAllergies(ExistingPatientAllergies decision, Patient patient,
+                                 CreateOrderRequest request, List<Warning> warnings) {
+        if (decision == ExistingPatientAllergies.UNCHANGED) {
+            return null;
+        }
+        String entered = request.getPatientAllergies().trim();
+        if (decision != ExistingPatientAllergies.FILL_RECORD) {
+            return entered;
+        }
+        if (patientRepository.fillAllergies(
+                patient.getId(), patient.getAllergies(), entered, LocalDateTime.now()) == 1) {
+            warnings.add(new Warning(
+                    "PATIENT_ALLERGY_SAVED",
+                    "The patient had no allergy record; the allergies entered were saved to it.",
+                    false));
+            return null;
+        }
+        // Another request filled the record after it was read. Nothing entered here may get lost.
+        if (AllergyText.same(patientRepository.findAllergiesById(patient.getId()), entered)) {
+            return null;
+        }
+        warnings.add(allergiesDiffer(false));
+        return entered;
+    }
+
+    private static Warning allergiesDiffer(boolean actionRequired) {
+        return new Warning(
+                "PATIENT_ALLERGY_MISMATCH",
+                "The allergies entered differ from the patient record. The record was not changed; "
+                        + "the entered allergies are kept with this order.",
+                actionRequired);
     }
 
     /** Blocks any manual mutation (regenerate/upload) while a generation is already in flight. */

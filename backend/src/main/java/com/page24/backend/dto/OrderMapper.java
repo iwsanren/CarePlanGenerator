@@ -39,6 +39,7 @@ public class OrderMapper {
         response.setProviderName(order.getProvider().getName());
         response.setProviderNpi(order.getProvider().getNpi());
         response.setMedicationName(order.getMedicationName());
+        response.setReportedAllergies(order.getReportedAllergies());
         response.setResultType("SUCCESS");
         response.setRequiresConfirm(false);
 

@@ -252,12 +252,27 @@ Field names are camelCase, matching `CreateOrderRequest`.
 | Exact duplicate | Same patient + same medication + same day | ❌ ERROR (blocked, cannot proceed) |
 | Possible duplicate | Same patient + same medication + different day | ⚠️ WARNING (must resubmit with `confirm=true`) |
 
+### Allergies
+
+A new patient gets the allergies entered on the order. For an existing patient the record is **never overwritten**:
+
+| Scenario | Result |
+|----------|--------|
+| Nothing entered, or the same entries as the record | Nothing happens |
+| Record empty, name matches **and** the submitted date of birth equals the patient's | Written to the record (`PATIENT_ALLERGY_SAVED`, informational) |
+| Record empty, identity not confirmed | Kept on the order (`PATIENT_ALLERGY_NOT_SAVED`, must resubmit with `confirm=true`) |
+| Entry differs from the record | Kept on the order (`PATIENT_ALLERGY_MISMATCH`, must resubmit with `confirm=true`) |
+
+The care plan prompt reads the record together with the values kept on **all** orders of that patient. "No known allergies" never takes away a named allergy, and only the record can establish it. The warning messages never repeat the allergies.
+
+Limits: a value kept on an order cannot be edited or removed through the API, so a typing mistake stays in every later prompt; a mistyped MRN adds another person's allergies to this patient; the web UI does not display allergies yet; and when a record is filled on a successful order, the UI does not show that notice (the API returns it).
+
 ## Care Plan Generation
 
 ### Input to LLM
 
 The order is rendered into a Markdown-style prompt with these sections:
-- `PATIENT DEMOGRAPHICS` — name, MRN, date of birth, sex, weight, allergies
+- `PATIENT DEMOGRAPHICS` — name, MRN, date of birth, sex, weight, allergies (see [Allergies](#allergies))
 - `REFERRING PROVIDER` — name, NPI
 - `MEDICATION ORDER` — medication name
 - `DIAGNOSES` — primary + secondary (additional) ICD-10 codes
@@ -369,7 +384,12 @@ POST /api/v1/intake/pharma-corp   # Content-Type: application/xml
 POST /api/v1/intake/hospital-d    # Content-Type: text/csv
 ```
 
-If a duplicate triggers a warning, resubmit with `?confirm=true`, e.g. `POST /api/v1/intake/clinic-b?confirm=true`.
+If a duplicate triggers a warning, resubmit with `?confirm=true`, e.g. `POST /api/v1/intake/clinic-b?confirm=true`. The allergy warnings above work the same way.
+
+Allergies per source:
+- **clinic-b (JSON):** the entries of `allergies`, as sent. A missing or empty array means "not recorded".
+- **pharma-corp (XML):** `AllergyInformation`. Entries are `<Allergy>Penicillin</Allergy>` or `<Allergy><AllergenName>…</AllergenName><Reaction>…</Reaction></Allergy>` (an assumed format; the partner sample only has an empty list). `HasKnownAllergies=false` with a completely empty `AllergyList` is stored as `No known allergies`; anything that cannot be read is stored as `Known allergies, not specified`.
+- **hospital-d (CSV):** the format has no allergy column.
 
 ### Reports & Export
 

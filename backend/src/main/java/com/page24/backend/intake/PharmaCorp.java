@@ -46,6 +46,7 @@ public class PharmaCorp {
         payload.setMedicationHistory(evalMedicationHistory(xpath, document));
         payload.setClinicalNotes(evalString(xpath, document,
                 "/CareOrderRequest/ClinicalDocumentation/NarrativeText/text()"));
+        payload.setAllergies(PharmaCorpAllergies.read(document));
 
         return payload;
     }
@@ -57,6 +58,7 @@ public class PharmaCorp {
         request.setPatientLastName(payload.getLastName());
         request.setPatientMrn(payload.getMrn());
         request.setPatientDateOfBirth(payload.getDob());
+        request.setPatientAllergies(payload.getAllergies());
 
         request.setProviderName(payload.getProviderName());
         request.setProviderNpi(payload.getProviderNpi());
@@ -149,6 +151,7 @@ public class PharmaCorp {
         private String medicationName;
         private List<String> medicationHistory;
         private String clinicalNotes;
+        private String allergies;
     }
 }
 

@@ -48,6 +48,7 @@ class CreateOrderHandlerTest {
               "patientLastName": "Smith",
               "patientMrn": "234567",
               "patientDateOfBirth": "1985-03-22",
+              "patientAllergies": "Penicillin",
               "providerName": "Dr. Emily Johnson",
               "providerNpi": "0987654321",
               "medicationName": "Gamunex-C",
@@ -111,6 +112,7 @@ class CreateOrderHandlerTest {
         assertThat(request.getPatientLastName()).isEqualTo("Smith");
         assertThat(request.getPatientMrn()).isEqualTo("234567");
         assertThat(request.getPatientDateOfBirth()).isEqualTo(LocalDate.of(1985, 3, 22));
+        assertThat(request.getPatientAllergies()).isEqualTo("Penicillin");
         assertThat(request.getProviderName()).isEqualTo("Dr. Emily Johnson");
         assertThat(request.getProviderNpi()).isEqualTo("0987654321");
         assertThat(request.getMedicationName()).isEqualTo("Gamunex-C");

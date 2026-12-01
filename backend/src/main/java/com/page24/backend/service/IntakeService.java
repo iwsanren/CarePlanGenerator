@@ -104,6 +104,7 @@ public class IntakeService {
         request.setPatientLastName(internalOrder.getPatient().getLastName());
         request.setPatientMrn(internalOrder.getPatient().getMrn());
         request.setPatientDateOfBirth(internalOrder.getPatient().getDateOfBirth());
+        request.setPatientAllergies(internalOrder.getPatient().getAllergies());
 
         request.setProviderName(internalOrder.getProvider().getName());
         request.setProviderNpi(internalOrder.getProvider().getNpi());
