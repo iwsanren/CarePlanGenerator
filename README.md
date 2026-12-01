@@ -252,12 +252,27 @@ Field names are camelCase, matching `CreateOrderRequest`.
 | Exact duplicate | Same patient + same medication + same day | ❌ ERROR (blocked, cannot proceed) |
 | Possible duplicate | Same patient + same medication + different day | ⚠️ WARNING (must resubmit with `confirm=true`) |
 
+### Allergies
+
+A new patient gets the allergies entered on the order. For an existing patient the record is **never overwritten**:
+
+| Scenario | Result |
+|----------|--------|
+| Nothing entered, or the same entries as the record | Nothing happens |
+| Record empty, name matches **and** the submitted date of birth equals the patient's | Written to the record (`PATIENT_ALLERGY_SAVED`, informational) |
+| Record empty, identity not confirmed | Kept on the order (`PATIENT_ALLERGY_NOT_SAVED`, must resubmit with `confirm=true`) |
+| Entry differs from the record | Kept on the order (`PATIENT_ALLERGY_MISMATCH`, must resubmit with `confirm=true`) |
+
+The care plan prompt reads the record together with the values kept on **all** orders of that patient. "No known allergies" never takes away a named allergy, and only the record can establish it. The warning messages never repeat the allergies.
+
+Limits: a value kept on an order cannot be edited or removed through the API, so a typing mistake stays in every later prompt; a mistyped MRN adds another person's allergies to this patient; the web UI does not display allergies yet; and when a record is filled on a successful order, the UI does not show that notice (the API returns it).
+
 ## Care Plan Generation
 
 ### Input to LLM
 
 The order is rendered into a Markdown-style prompt with these sections:
-- `PATIENT DEMOGRAPHICS` — name, MRN, date of birth, sex, weight, allergies
+- `PATIENT DEMOGRAPHICS` — name, MRN, date of birth, sex, weight, allergies (see [Allergies](#allergies))
 - `REFERRING PROVIDER` — name, NPI
 - `MEDICATION ORDER` — medication name
 - `DIAGNOSES` — primary + secondary (additional) ICD-10 codes
@@ -318,6 +333,17 @@ Every successful generation and every upload adds a version: number (1, 2, 3, �
 
 When an existing database is upgraded, the content each care plan holds at that moment becomes version 1; earlier contents were overwritten and cannot be recovered. Comparing two versions is not implemented yet.
 
+#### Rule checks on a version
+
+Every version also carries the result of two rule checks, written in the same row when the version is written. They are **reminders for the pharmacist, not a decision**: nothing is blocked or approved by them, there is no "passed" or "safe", and no LLM is called. The statuses are `REVIEW_NEEDED`, `NO_ISSUE_FOUND` (these rules found nothing, which says nothing more), `PARTIALLY_CHECKED`, `NOT_CHECKED` (with a reason) and `ERROR`.
+
+- **Sections** (`sectionStatus`): the four sections the prompts ask for are looked for as headings (Problem list / DTPs, Goals, Pharmacist interventions, Monitoring plan, with the usual variants). Each is reported as found, empty (nothing under the heading) or missing. Text after the colon on the heading line counts as content. A heading in another language is reported missing.
+- **Allergies** (`allergyStatus`): the allergies of the patient (the record together with what orders reported that was never written to it, see [Allergies](#allergies)) are compared with the medication of the order and with the plan text. A drug of the record, or of its group in a small built-in table, that the plan gives or uses is a `CONFLICT`. A plan that only names the allergy ("allergic to penicillin", "avoid ...") is a `MENTION` and needs no review. A plan that denies the allergy, or says "no known drug allergies" against a record with a drug of the table, is `CONTRADICTS_RECORD`. Entries that cannot be read are counted, never guessed: all of them unreadable is `NOT_CHECKED` (`UNREADABLE_RECORD`), some of them `PARTIALLY_CHECKED`. No record, or "no known allergies", is `NOT_CHECKED` (`NO_ALLERGY_RECORD`, `NO_KNOWN_ALLERGIES`). At most 100 findings are kept, those that need review first; the status is worked out from all of them.
+
+Limits: the drug table is a small demo table and **has not been checked clinically**. Cross-reactions (penicillin and cephalosporins), misspelled names, brand names and excipients that are not in it are not found. A plan that says a drug was stopped is still reported, and "Avoid ibuprofen, naproxen" reports naproxen: when in doubt the check reports. A result is not recalculated when the patient's allergies change; the detail of a version says `allergyRecordChanged` instead. Versions written before the checks existed (migration V8) have no result and are `NOT_CHECKED` with the reason `CHECK_NOT_RUN`; they are never filled in afterwards. If a check itself fails, the version is still written, with the status `ERROR`; a failing database query fails the write like any other.
+
+The version list has `sectionStatus` and `allergyStatus` for each entry. One version returns, besides the content, `ruleCheck` (rules version, the result per section, the allergy text the check ran against, and the findings with the allergy entry, the drug word, where it was found and the line) and `allergyRecordChanged`. The result holds the allergy text and is patient data like the plan; it holds no piece of the plan, and nothing in it is logged.
+
 #### Listing and searching orders
 
 `GET /api/v1/orders` takes these optional query parameters. All given filters must match (AND).
@@ -369,7 +395,12 @@ POST /api/v1/intake/pharma-corp   # Content-Type: application/xml
 POST /api/v1/intake/hospital-d    # Content-Type: text/csv
 ```
 
-If a duplicate triggers a warning, resubmit with `?confirm=true`, e.g. `POST /api/v1/intake/clinic-b?confirm=true`.
+If a duplicate triggers a warning, resubmit with `?confirm=true`, e.g. `POST /api/v1/intake/clinic-b?confirm=true`. The allergy warnings above work the same way.
+
+Allergies per source:
+- **clinic-b (JSON):** the entries of `allergies`, as sent. A missing or empty array means "not recorded".
+- **pharma-corp (XML):** `AllergyInformation`. Entries are `<Allergy>Penicillin</Allergy>` or `<Allergy><AllergenName>…</AllergenName><Reaction>…</Reaction></Allergy>` (an assumed format; the partner sample only has an empty list). `HasKnownAllergies=false` with a completely empty `AllergyList` is stored as `No known allergies`; anything that cannot be read is stored as `Known allergies, not specified`.
+- **hospital-d (CSV):** the format has no allergy column.
 
 ### Reports & Export
 

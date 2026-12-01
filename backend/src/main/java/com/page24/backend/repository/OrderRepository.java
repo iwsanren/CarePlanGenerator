@@ -32,6 +32,11 @@ public interface OrderRepository extends JpaRepository<Order, Long>, OrderSearch
             String medicationName
     );
 
+    /** What this patient's orders reported that was never written to the record, oldest first. */
+    @Query("select o.reportedAllergies from Order o "
+            + "where o.patient.id = :patientId and o.reportedAllergies is not null order by o.id")
+    List<String> findReportedAllergies(@Param("patientId") Long patientId);
+
     @Query("select o.id from Order o where o.provider.id = :providerId order by o.id")
     List<Long> findIdsByProviderId(@Param("providerId") Long providerId);
 }

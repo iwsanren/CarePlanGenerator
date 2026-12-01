@@ -26,5 +26,13 @@ public interface CarePlanRepository extends JpaRepository<CarePlan, Long> {
             @Param("patientId") Long patientId,
             @Param("statuses") Collection<CarePlan.Status> statuses
     );
+
+    /** The order medication and the allergy record of the care plan's patient, for the rule checks. */
+    @Query("""
+            select new com.page24.backend.repository.CarePlanPatientContext(p.id, p.allergies, o.medicationName)
+            from CarePlan cp join cp.order o join o.patient p
+            where cp.id = :carePlanId
+            """)
+    Optional<CarePlanPatientContext> findPatientContext(@Param("carePlanId") long carePlanId);
 }
 

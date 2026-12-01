@@ -50,6 +50,9 @@ public class InternalOrder {
 
         @NotNull(message = "patient.dateOfBirth is required")
         private LocalDate dateOfBirth;
+
+        // Optional free text; null when the source says nothing about allergies.
+        private String allergies;
     }
 
     @Data

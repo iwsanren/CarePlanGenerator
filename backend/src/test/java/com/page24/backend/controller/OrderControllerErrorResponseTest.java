@@ -10,14 +10,20 @@ import com.page24.backend.service.QueueService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -140,6 +146,40 @@ class OrderControllerErrorResponseTest {
                 .andExpect(jsonPath("$.message").exists())
                 .andExpect(jsonPath("$.detail").exists())
                 .andExpect(jsonPath("$.httpStatus").value(400));
+    }
+
+    /**
+     * The parser's own messages quote what was sent ("Text '...' could not be parsed", "Unrecognized token '...'")
+     * and name internal classes. Neither may reach the caller or the log: the value can be patient data.
+     */
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {
+            "{\"patientDateOfBirth\": \"Zqvalue\"}",
+            "{\"patientWeightKg\": \"Zqvalue\"}",
+            "{\"confirm\": \"Zqvalue\"}",
+            "{\"additionalDiagnoses\": \"Zqvalue\"}",
+            "{\"patientFirstName\": Zqvalue}",
+            "{\"patientFirstName\": \"Zqvalue\","
+    })
+    @DisplayName("Error test: unreadable body -> fixed detail, nothing of the request in the response or the log")
+    @ExtendWith(OutputCaptureExtension.class)
+    void unreadableBodyIsNotRepeated(String body, CapturedOutput output) throws Exception {
+        mockMvc.perform(post("/api/v1/orders")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.type").value("validation"))
+                .andExpect(jsonPath("$.code").value("MALFORMED_JSON"))
+                .andExpect(jsonPath("$.message").value("Malformed or unreadable JSON request body"))
+                .andExpect(jsonPath("$.detail").value(
+                        "The request body could not be read: check the JSON syntax and the value of each field"))
+                .andExpect(content().string(not(containsString("Zqvalue"))))
+                .andExpect(content().string(not(containsString("com.page24"))))
+                .andExpect(content().string(not(containsString("java."))));
+
+        // The first line shows that the log was captured at all, so the second one means something.
+        assertThat(output.getAll()).contains("Rejected request: unreadable body");
+        assertThat(output.getAll()).doesNotContain("Zqvalue");
     }
 
     @Test

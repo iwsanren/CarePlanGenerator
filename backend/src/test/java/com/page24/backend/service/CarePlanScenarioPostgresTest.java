@@ -455,11 +455,38 @@ class CarePlanScenarioPostgresTest {
         assertThat(reclaimCount(order)).isZero(); // a new request, not a take-over
     }
 
+    @Test
+    @WithMockUser(roles = "ASSISTANT")
+    @DisplayName("the prompt of the Kafka path carries the record and what an earlier order reported")
+    void promptCarriesAllergiesReportedByEarlierOrders() {
+        CreateOrderRequest request = newRequest(SEQUENCE.incrementAndGet());
+        request.setPatientAllergies("Sulfa");
+        awaitStatus(place(request), "COMPLETED");
+        request.setMedicationName("Prednisone");
+        request.setPatientAllergies("Penicillin");
+        request.setConfirm(true);
+        awaitStatus(place(request), "COMPLETED");
+
+        request.setMedicationName("Rituximab");
+        request.setPatientAllergies(null);
+        awaitStatus(place(request), "COMPLETED");
+
+        assertThat(Mockito.mockingDetails(llm).getInvocations().stream()
+                .filter(i -> i.getMethod().getName().equals("generateCarePlan"))
+                .map(i -> i.getArgument(0, String.class))
+                .filter(prompt -> prompt.contains("MRN: " + request.getPatientMrn()))
+                .filter(prompt -> prompt.contains("Medication: Rituximab")))
+                .singleElement().asString().contains("Allergies: Sulfa; Penicillin\n");
+    }
+
     // ---------------------------------------------------------------- helpers
 
     /** An order of its own: the MRN is unique and marks the order's LLM calls. */
     private Order placeOrder() {
-        int n = SEQUENCE.incrementAndGet();
+        return place(newRequest(SEQUENCE.incrementAndGet()));
+    }
+
+    private static CreateOrderRequest newRequest(int n) {
         CreateOrderRequest request = new CreateOrderRequest();
         request.setPatientFirstName(PATIENT);
         request.setPatientLastName("Vexworth" + n);
@@ -469,6 +496,10 @@ class CarePlanScenarioPostgresTest {
         request.setProviderNpi(String.format("%010d", 1_600_000_000L + n));
         request.setMedicationName("IVIG");
         request.setPrimaryDiagnosis("G70.00");
+        return request;
+    }
+
+    private Order place(CreateOrderRequest request) {
         OrderResponse response = orderService.createOrder(request);
         long carePlanId = carePlans.findByOrderId(response.getId()).orElseThrow().getId();
         return new Order(response.getId(), carePlanId, request.getPatientMrn(), request.getPatientLastName());

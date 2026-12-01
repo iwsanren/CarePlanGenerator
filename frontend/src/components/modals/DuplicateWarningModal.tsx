@@ -25,6 +25,9 @@ export function DuplicateWarningModal({
     if (!open) return null
 
     const isBlocking = Boolean(blockingMessage)
+    // Allergy warnings are not about duplicates, so the title must not say they are.
+    const hasAllergyWarning = (warnings ?? []).some((w) => w.code.startsWith('PATIENT_ALLERGY_'))
+    const reviewTitle = hasAllergyWarning ? 'Please review before continuing' : 'Possible duplicate detected'
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
@@ -36,7 +39,7 @@ export function DuplicateWarningModal({
                         <AlertTriangle className="h-6 w-6 shrink-0 text-amber-500" />
                     )}
                     <h2 className="text-lg font-semibold">
-                        {isBlocking ? 'This order cannot be created' : 'Possible duplicate detected'}
+                        {isBlocking ? 'This order cannot be created' : reviewTitle}
                     </h2>
                 </div>
 

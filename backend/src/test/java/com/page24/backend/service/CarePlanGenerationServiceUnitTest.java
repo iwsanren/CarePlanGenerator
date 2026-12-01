@@ -6,6 +6,7 @@ import com.page24.backend.entity.Order;
 import com.page24.backend.entity.Patient;
 import com.page24.backend.entity.Provider;
 import com.page24.backend.repository.CarePlanRepository;
+import com.page24.backend.repository.OrderRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -51,6 +52,7 @@ class CarePlanGenerationServiceUnitTest {
     @Mock private BaseLLMService llmService;
     @Mock private CarePlanRepository carePlanRepository;
     @Mock private CarePlanVersionRecorder versionRecorder;
+    @Mock private OrderRepository orderRepository;
 
     @InjectMocks private CarePlanGenerationService service;
 

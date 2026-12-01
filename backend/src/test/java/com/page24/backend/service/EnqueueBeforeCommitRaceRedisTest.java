@@ -8,6 +8,7 @@ import com.page24.backend.service.QueueTestSupport.ControllableLlm;
 import com.page24.backend.service.QueueTestSupport.Database;
 import com.page24.backend.service.QueueTestSupport.RedisCli;
 import com.page24.backend.service.QueueTestSupport.RetryFailureRecorder;
+import com.page24.backend.rules.CarePlanRuleChecker;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -414,7 +415,8 @@ class EnqueueBeforeCommitRaceRedisTest {
             OrderService.class,
             com.page24.backend.dto.OrderMapper.class,
             CarePlanGenerationService.class,
-            CarePlanVersionRecorder.class,
+            CarePlanVersionRecorder.class, CarePlanAllergies.class,
+            CarePlanRuleChecker.class,
             LLMAdapterFactory.class
     })
     static class TestApplication {

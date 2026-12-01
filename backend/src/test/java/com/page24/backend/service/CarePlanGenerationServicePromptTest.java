@@ -3,19 +3,22 @@ package com.page24.backend.service;
 import com.page24.backend.entity.Order;
 import com.page24.backend.entity.Patient;
 import com.page24.backend.entity.Provider;
+import com.page24.backend.repository.OrderRepository;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 /**
  * Unit tests for CarePlanGenerationService.buildPatientInfo().
  */
 class CarePlanGenerationServicePromptTest {
 
-    private final CarePlanGenerationService service = new CarePlanGenerationService(null, null, null);
+    private final CarePlanGenerationService service = new CarePlanGenerationService(
+            null, null, null, mock(OrderRepository.class));
 
     @Test
     void includesAllSectionHeadersWhenEveryFieldIsPresent() {

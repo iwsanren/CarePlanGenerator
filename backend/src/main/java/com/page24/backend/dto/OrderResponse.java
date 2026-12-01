@@ -23,6 +23,8 @@ public class OrderResponse {
     private String medicationName;
     private String status;
     private String carePlanContent;
+    // Allergies entered with this order that were not written to the patient record; null when there are none.
+    private String reportedAllergies;
 
     // High-level outcome classification for the request (SUCCESS or WARNING).
     private String resultType;

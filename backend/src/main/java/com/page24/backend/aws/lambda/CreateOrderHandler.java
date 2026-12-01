@@ -122,6 +122,7 @@ public class CreateOrderHandler {
         request.setPatientLastName(text(root, "patientLastName"));
         request.setPatientMrn(text(root, "patientMrn"));
         request.setPatientDateOfBirth(localDate(root, "patientDateOfBirth"));
+        request.setPatientAllergies(text(root, "patientAllergies"));
         request.setProviderName(text(root, "providerName"));
         request.setProviderNpi(text(root, "providerNpi"));
         request.setMedicationName(text(root, "medicationName"));

@@ -88,13 +88,18 @@ public class GlobalExceptionHandler {
         return ResponseEntity.badRequest().body(body);
     }
 
+    /**
+     * The detail is fixed on purpose. The parser's message quotes what was sent (a name, a date of birth) and names
+     * internal classes, so it goes neither into the response nor into the log: only the exception types are logged.
+     */
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ApiErrorResponse> handleHttpMessageNotReadable(HttpMessageNotReadableException ex) {
+        log.debug("Rejected request: unreadable body ({})", ex.getMostSpecificCause().getClass().getSimpleName());
         ApiErrorResponse body = new ApiErrorResponse(
                 "validation",
                 "MALFORMED_JSON",
                 "Malformed or unreadable JSON request body",
-                ex.getMostSpecificCause().getMessage(),
+                "The request body could not be read: check the JSON syntax and the value of each field",
                 HttpStatus.BAD_REQUEST.value()
         );
         return ResponseEntity.badRequest().body(body);

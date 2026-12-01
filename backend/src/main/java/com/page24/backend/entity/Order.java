@@ -60,6 +60,13 @@ public class Order {
     @Column(name = "patient_records", columnDefinition = "TEXT")
     private String patientRecords;
 
+    /**
+     * Allergies entered with this order that were not written to the patient record (they differ from it, or the
+     * identity was not confirmed). Patient data. Read together with the record, see AllergyText.combine.
+     */
+    @Column(name = "reported_allergies", columnDefinition = "TEXT")
+    private String reportedAllergies;
+
     @Column(name = "created_at")
     private LocalDateTime createdAt;
 

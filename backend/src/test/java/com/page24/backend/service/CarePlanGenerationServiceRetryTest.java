@@ -6,6 +6,7 @@ import com.page24.backend.entity.Order;
 import com.page24.backend.entity.Patient;
 import com.page24.backend.entity.Provider;
 import com.page24.backend.repository.CarePlanRepository;
+import com.page24.backend.repository.OrderRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -50,6 +51,7 @@ class CarePlanGenerationServiceRetryTest {
     @MockitoBean private BaseLLMService llmService;
     @MockitoBean private CarePlanRepository carePlanRepository;
     @MockitoBean private CarePlanVersionRecorder versionRecorder;
+    @MockitoBean private OrderRepository orderRepository;
 
     @Autowired private CarePlanGenerationService service;
 
