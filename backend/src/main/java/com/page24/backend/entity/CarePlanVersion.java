@@ -27,6 +27,9 @@ import java.time.Instant;
  * One content a care plan has had. Written once by CarePlanVersionRecorder and never changed. The content is patient
  * data: there is deliberately no toString, so the object cannot carry it into a log.
  *
+ * The result of the rule checks that ran when the version was written is part of the row (V8): two statuses and the
+ * detail as JSON. All three are NULL for a version written before the checks existed. The detail is patient data too.
+ *
  * The table is created by V6__care_plan_versions.sql. The mapping repeats the names of its constraints because on an
  * empty database Hibernate adds the foreign key from here, after V6 has run.
  */
@@ -67,12 +70,27 @@ public class CarePlanVersion {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
-    public CarePlanVersion(CarePlan carePlan, int versionNo, Source source, String content, String createdBySubject) {
+    /** The names of RuleStatus, as text: the database has no say in what a check may report. */
+    @Column(name = "section_status", length = 30)
+    private String sectionStatus;
+
+    @Column(name = "allergy_status", length = 30)
+    private String allergyStatus;
+
+    /** A RuleCheckResult as JSON. */
+    @Column(name = "rule_check", columnDefinition = "TEXT")
+    private String ruleCheck;
+
+    public CarePlanVersion(CarePlan carePlan, int versionNo, Source source, String content, String createdBySubject,
+                           String sectionStatus, String allergyStatus, String ruleCheck) {
         this.carePlan = carePlan;
         this.versionNo = versionNo;
         this.source = source;
         this.content = content;
         this.createdBySubject = createdBySubject;
+        this.sectionStatus = sectionStatus;
+        this.allergyStatus = allergyStatus;
+        this.ruleCheck = ruleCheck;
     }
 
     public enum Source {

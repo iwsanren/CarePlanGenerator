@@ -6,6 +6,7 @@ import com.page24.backend.entity.CarePlan;
 import com.page24.backend.outbox.OutboxRepository;
 import com.page24.backend.repository.CarePlanRepository;
 import com.page24.backend.service.CarePlanClaimRepository.ClaimState;
+import com.page24.backend.rules.CarePlanRuleChecker;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -407,7 +408,8 @@ class CarePlanClaimPostgresTest {
     @EntityScan("com.page24.backend.entity")
     @EnableJpaRepositories("com.page24.backend.repository")
     @Import({OrderService.class, OrderMapper.class, CarePlanClaimRepository.class, OutboxRepository.class,
-            CarePlanVersionRecorder.class})
+            CarePlanVersionRecorder.class, CarePlanAllergies.class,
+            CarePlanRuleChecker.class})
     static class TestApplication {
 
         @Bean

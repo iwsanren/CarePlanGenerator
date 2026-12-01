@@ -4,6 +4,7 @@ import com.page24.backend.dto.CreateOrderRequest;
 import com.page24.backend.dto.OrderMapper;
 import com.page24.backend.dto.OrderResponse;
 import com.page24.backend.dto.Warning;
+import com.page24.backend.rules.CarePlanRuleChecker;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -142,7 +143,8 @@ class OrderAllergyPostgresTest {
     })
     @EntityScan("com.page24.backend.entity")
     @EnableJpaRepositories("com.page24.backend.repository")
-    @Import({OrderService.class, OrderMapper.class, CarePlanVersionRecorder.class})
+    @Import({OrderService.class, OrderMapper.class, CarePlanVersionRecorder.class, CarePlanAllergies.class,
+            CarePlanRuleChecker.class})
     static class TestApplication {
 
         @Bean

@@ -25,7 +25,7 @@ public interface CarePlanVersionRepository extends JpaRepository<CarePlanVersion
     /** Newest first, without the content: the list does not read it from the database. */
     @Query("""
             select new com.page24.backend.dto.CarePlanVersionSummaryResponse(
-                       v.versionNo, v.source, v.createdAt, v.createdBySubject)
+                       v.versionNo, v.source, v.createdAt, v.createdBySubject, v.sectionStatus, v.allergyStatus)
               from CarePlanVersion v
              where v.carePlan.id = :carePlanId
              order by v.versionNo desc""")

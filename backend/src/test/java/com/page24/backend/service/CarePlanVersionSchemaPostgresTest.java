@@ -7,6 +7,7 @@ import com.page24.backend.dto.PatientMapper;
 import com.page24.backend.entity.CarePlan;
 import com.page24.backend.repository.CarePlanRepository;
 import com.page24.backend.repository.OrderRepository;
+import com.page24.backend.rules.CarePlanRuleChecker;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -158,7 +159,8 @@ class CarePlanVersionSchemaPostgresTest {
     @EntityScan("com.page24.backend.entity")
     @EnableJpaRepositories("com.page24.backend.repository")
     @Import({OrderService.class, OrderMapper.class, PatientService.class, PatientMapper.class,
-            PatientDetailMapper.class, CarePlanVersionRecorder.class})
+            PatientDetailMapper.class, CarePlanVersionRecorder.class, CarePlanAllergies.class,
+            CarePlanRuleChecker.class})
     static class TestApplication {
 
         @Bean

@@ -17,6 +17,12 @@ public record AllergyOutcome(RuleStatus status, NotCheckedReason reason, String 
                              int unreadableEntries, int totalFindings, boolean truncated,
                              List<AllergyFinding> findings) {
 
+    /** Without the allergy text and the findings: patient data must not reach a log through this object. */
+    @Override
+    public String toString() {
+        return "AllergyOutcome[status=" + status + ", reason=" + reason + ", totalFindings=" + totalFindings + "]";
+    }
+
     static AllergyOutcome notChecked(NotCheckedReason reason, String checkedRecord, int unreadableEntries) {
         return new AllergyOutcome(RuleStatus.NOT_CHECKED, reason, checkedRecord, unreadableEntries, 0, false,
                 List.of());

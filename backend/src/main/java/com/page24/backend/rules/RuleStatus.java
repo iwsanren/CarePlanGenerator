@@ -14,5 +14,20 @@ public enum RuleStatus {
     /** The check did not run, or had nothing to check against; the reason says which. */
     NOT_CHECKED,
     /** The check itself failed. */
-    ERROR
+    ERROR;
+
+    /**
+     * The status as stored in a column. A version written before the checks existed has none, and is NOT_CHECKED,
+     * never "nothing found". A value this code does not know is ERROR, so that it cannot read as good news.
+     */
+    public static RuleStatus fromStored(String stored) {
+        if (stored == null) {
+            return NOT_CHECKED;
+        }
+        try {
+            return valueOf(stored);
+        } catch (IllegalArgumentException unknown) {
+            return ERROR;
+        }
+    }
 }

@@ -11,6 +11,12 @@ package com.page24.backend.rules;
  */
 public record AllergyFinding(FindingKind kind, String allergy, String term, FindingLocation location, int line) {
 
+    /** Without the allergy text: that is patient data and must not reach a log through this object. */
+    @Override
+    public String toString() {
+        return "AllergyFinding[kind=" + kind + ", location=" + location + ", line=" + line + "]";
+    }
+
     boolean needsReview() {
         return kind != FindingKind.MENTION;
     }

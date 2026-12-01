@@ -6,6 +6,7 @@ import com.page24.backend.dto.OrderResponse;
 import com.page24.backend.entity.Patient;
 import com.page24.backend.exception.GlobalExceptionHandler;
 import com.page24.backend.repository.PatientRepository;
+import com.page24.backend.rules.CarePlanRuleChecker;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -187,7 +188,8 @@ class DatabaseErrorLogPrivacyPostgresTest {
     })
     @EntityScan("com.page24.backend.entity")
     @EnableJpaRepositories("com.page24.backend.repository")
-    @Import({OrderService.class, OrderMapper.class, CarePlanVersionRecorder.class})
+    @Import({OrderService.class, OrderMapper.class, CarePlanVersionRecorder.class, CarePlanAllergies.class,
+            CarePlanRuleChecker.class})
     static class TestApplication {
 
         @Bean

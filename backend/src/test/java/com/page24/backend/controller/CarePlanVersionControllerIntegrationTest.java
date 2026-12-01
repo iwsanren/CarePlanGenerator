@@ -12,6 +12,10 @@ import com.page24.backend.repository.CarePlanVersionRepository;
 import com.page24.backend.repository.OrderRepository;
 import com.page24.backend.repository.PatientRepository;
 import com.page24.backend.repository.ProviderRepository;
+import com.page24.backend.rules.CarePlanRuleChecker;
+import com.page24.backend.rules.RuleCheckJson;
+import com.page24.backend.rules.RuleCheckResult;
+import com.page24.backend.rules.RuleStatus;
 import com.page24.backend.service.CarePlanVersionRecorder;
 import com.page24.backend.service.DataInitializationService;
 import com.page24.backend.service.QueueService;
@@ -264,13 +268,171 @@ class CarePlanVersionControllerIntegrationTest {
     @Test
     @DisplayName("The text form of a version response leaves the content out, so a log cannot pick it up")
     void toStringHasNoContent() {
+        RuleCheckResult ruleCheck = new CarePlanRuleChecker().check("patient text Zqallergy", "Zqdrug", "Zqallergy");
         CarePlanVersionResponse response = new CarePlanVersionResponse(
-                1, CarePlanVersion.Source.UPLOADED, Instant.EPOCH, "someone", "patient text");
+                1, CarePlanVersion.Source.UPLOADED, Instant.EPOCH, "someone", "patient text",
+                RuleStatus.REVIEW_NEEDED, RuleStatus.REVIEW_NEEDED, ruleCheck, false);
 
-        assertThat(response.toString()).contains("versionNo=1").doesNotContain("patient text");
+        assertThat(response.toString()).contains("versionNo=1").doesNotContain("patient text", "Zqallergy");
+        // the pieces of a result are safe in a log on their own, too
+        assertThat(ruleCheck.toString()).doesNotContain("Zqallergy", "Zqdrug");
+        assertThat(ruleCheck.allergy().findings()).isNotEmpty();
+        assertThat(ruleCheck.allergy().findings().toString()).doesNotContain("Zqallergy", "Zqdrug");
+    }
+
+    // ----- the result of the rule checks -----
+
+    @Test
+    @DisplayName("An upload is checked: statuses in the list, the findings and the allergy text in the detail")
+    void anUploadComesWithItsRuleCheck() throws Exception {
+        Order order = orderWithCarePlan("100001", CarePlan.Status.FAILED, null);
+        setAllergies(order, "Penicillin (hives)");
+        upload(order, "Goals:\n- Improve symptom control\nPharmacist interventions:\n- Start amoxicillin 500 mg");
+
+        mockMvc.perform(get(VERSIONS, order.getId()))
+                .andExpect(jsonPath("$[0].sectionStatus").value("REVIEW_NEEDED"))
+                .andExpect(jsonPath("$[0].allergyStatus").value("REVIEW_NEEDED"))
+                .andExpect(jsonPath("$[0].ruleCheck").doesNotExist());
+        mockMvc.perform(get(ONE_VERSION, order.getId(), 1))
+                .andExpect(jsonPath("$.sectionStatus").value("REVIEW_NEEDED"))
+                .andExpect(jsonPath("$.allergyStatus").value("REVIEW_NEEDED"))
+                .andExpect(jsonPath("$.ruleCheck.rulesVersion").value(1))
+                .andExpect(jsonPath("$.ruleCheck.sections.items[0].section").value("PROBLEM_LIST"))
+                .andExpect(jsonPath("$.ruleCheck.sections.items[0].result").value("MISSING"))
+                .andExpect(jsonPath("$.ruleCheck.sections.items[1].result").value("FOUND"))
+                .andExpect(jsonPath("$.ruleCheck.allergy.checkedRecord").value("Penicillin (hives)"))
+                .andExpect(jsonPath("$.ruleCheck.allergy.findings.length()").value(1))
+                .andExpect(jsonPath("$.ruleCheck.allergy.findings[0].kind").value("CONFLICT"))
+                .andExpect(jsonPath("$.ruleCheck.allergy.findings[0].term").value("amoxicillin"))
+                .andExpect(jsonPath("$.ruleCheck.allergy.findings[0].location").value("PLAN"))
+                .andExpect(jsonPath("$.ruleCheck.allergy.findings[0].line").value(4))
+                .andExpect(jsonPath("$.allergyRecordChanged").value(false));
+    }
+
+    @Test
+    @DisplayName("The medication of the order is checked too, and the result keeps no piece of the plan")
+    void theOrderMedicationIsChecked() throws Exception {
+        Order order = orderWithCarePlan("100001", CarePlan.Status.FAILED, null);
+        setAllergies(order, "Privigen");
+        upload(order, "a plan with nothing in it, Zqsecret");
+
+        mockMvc.perform(get(ONE_VERSION, order.getId(), 1))
+                .andExpect(jsonPath("$.allergyStatus").value("REVIEW_NEEDED"))
+                .andExpect(jsonPath("$.ruleCheck.allergy.findings[0].location").value("ORDER_MEDICATION"))
+                .andExpect(jsonPath("$.ruleCheck.allergy.findings[0].term").value("ivig"))
+                .andExpect(jsonPath("$.ruleCheck.allergy.findings[0].line").value(0));
+        assertThat(versionRepository.findAll()).singleElement()
+                .satisfies(version -> assertThat(version.getRuleCheck()).doesNotContain("Zqsecret"));
+    }
+
+    @Test
+    @DisplayName("Allergies the orders reported are checked together with the record")
+    void reportedAllergiesAreChecked() throws Exception {
+        Order order = orderWithCarePlan("100001", CarePlan.Status.FAILED, null);
+        setAllergies(order, "Sulfa");
+        order.setReportedAllergies("Penicillin");
+        orderRepository.save(order);
+        upload(order, "Start amoxicillin");
+
+        mockMvc.perform(get(ONE_VERSION, order.getId(), 1))
+                .andExpect(jsonPath("$.ruleCheck.allergy.checkedRecord").value("Sulfa; Penicillin"))
+                .andExpect(jsonPath("$.ruleCheck.allergy.findings[0].allergy").value("Penicillin"));
+    }
+
+    @Test
+    @DisplayName("After the patient's allergies change, the detail says the result may be out of date")
+    void saysWhenTheAllergyRecordChanged() throws Exception {
+        Order order = orderWithCarePlan("100001", CarePlan.Status.FAILED, null);
+        setAllergies(order, "Penicillin");
+        upload(order, "Start amoxicillin");
+
+        setAllergies(order, "penicillin; Sulfa");
+        mockMvc.perform(get(ONE_VERSION, order.getId(), 1))
+                .andExpect(jsonPath("$.allergyRecordChanged").value(true))
+                .andExpect(jsonPath("$.ruleCheck.allergy.checkedRecord").value("Penicillin"));
+
+        setAllergies(order, " PENICILLIN ");
+        mockMvc.perform(get(ONE_VERSION, order.getId(), 1))
+                .andExpect(jsonPath("$.allergyRecordChanged").value(false));
+    }
+
+    @Test
+    @DisplayName("No allergy record: not checked, with the reason; the sections are checked anyway")
+    void noAllergyRecord() throws Exception {
+        Order order = orderWithCarePlan("100001", CarePlan.Status.FAILED, null);
+        upload(order, "Start amoxicillin");
+
+        mockMvc.perform(get(VERSIONS, order.getId()))
+                .andExpect(jsonPath("$[0].allergyStatus").value("NOT_CHECKED"))
+                .andExpect(jsonPath("$[0].sectionStatus").value("REVIEW_NEEDED"));
+        mockMvc.perform(get(ONE_VERSION, order.getId(), 1))
+                .andExpect(jsonPath("$.ruleCheck.allergy.reason").value("NO_ALLERGY_RECORD"))
+                .andExpect(jsonPath("$.allergyRecordChanged").value(false));
+    }
+
+    @Test
+    @DisplayName("A version written before the checks existed is NOT_CHECKED, never \"nothing found\"")
+    void anOldVersionWasNeverChecked() throws Exception {
+        Order order = orderWithCarePlan("100001", CarePlan.Status.COMPLETED, "old text");
+        CarePlan carePlan = carePlanRepository.findByOrderId(order.getId()).orElseThrow();
+        versionRepository.save(new CarePlanVersion(
+                carePlan, 1, CarePlanVersion.Source.GENERATED, "old text", "system", null, null, null));
+
+        mockMvc.perform(get(VERSIONS, order.getId()))
+                .andExpect(jsonPath("$[0].sectionStatus").value("NOT_CHECKED"))
+                .andExpect(jsonPath("$[0].allergyStatus").value("NOT_CHECKED"));
+        mockMvc.perform(get(ONE_VERSION, order.getId(), 1))
+                .andExpect(jsonPath("$.sectionStatus").value("NOT_CHECKED"))
+                .andExpect(jsonPath("$.allergyStatus").value("NOT_CHECKED"))
+                .andExpect(jsonPath("$.ruleCheck.rulesVersion").value(0))
+                .andExpect(jsonPath("$.ruleCheck.sections.status").value("NOT_CHECKED"))
+                .andExpect(jsonPath("$.ruleCheck.sections.items.length()").value(0))
+                .andExpect(jsonPath("$.ruleCheck.allergy.status").value("NOT_CHECKED"))
+                .andExpect(jsonPath("$.ruleCheck.allergy.reason").value("CHECK_NOT_RUN"))
+                .andExpect(jsonPath("$.allergyRecordChanged").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("A stored result that cannot be read, or a status nobody knows, is not turned into good news")
+    void aDamagedResultIsNotGuessed() throws Exception {
+        Order order = orderWithCarePlan("100001", CarePlan.Status.COMPLETED, "text");
+        CarePlan carePlan = carePlanRepository.findByOrderId(order.getId()).orElseThrow();
+        versionRepository.save(new CarePlanVersion(carePlan, 1, CarePlanVersion.Source.GENERATED, "text", "system",
+                "NO_ISSUE_FOUND", "SOME_FUTURE_STATUS", "{not json"));
+
+        mockMvc.perform(get(VERSIONS, order.getId()))
+                .andExpect(jsonPath("$[0].sectionStatus").value("NO_ISSUE_FOUND"))
+                .andExpect(jsonPath("$[0].allergyStatus").value("ERROR"));
+        mockMvc.perform(get(ONE_VERSION, order.getId(), 1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").value("text"))
+                .andExpect(jsonPath("$.ruleCheck").doesNotExist())
+                .andExpect(jsonPath("$.allergyRecordChanged").doesNotExist());
+    }
+
+    @Test
+    @WithMockUser(roles = "ASSISTANT")
+    @DisplayName("An assistant sees the result as well")
+    void assistantsSeeTheResult() throws Exception {
+        Order order = orderWithCarePlan("100001", CarePlan.Status.COMPLETED, "text");
+        CarePlan carePlan = carePlanRepository.findByOrderId(order.getId()).orElseThrow();
+        RuleCheckResult result = new CarePlanRuleChecker().check("text", null, null);
+        versionRepository.save(new CarePlanVersion(carePlan, 1, CarePlanVersion.Source.GENERATED, "text", "system",
+                result.sections().status().name(), result.allergy().status().name(),
+                RuleCheckJson.toJson(result)));
+
+        mockMvc.perform(get(ONE_VERSION, order.getId(), 1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ruleCheck.rulesVersion").value(1));
     }
 
     // ----- helpers -----
+
+    private void setAllergies(Order order, String allergies) {
+        Patient patient = order.getPatient();
+        patient.setAllergies(allergies);
+        patientRepository.save(patient);
+    }
 
     private void upload(Order order, String content) throws Exception {
         mockMvc.perform(multipart(UPLOAD, order.getId()).param("content", content))
