@@ -34,5 +34,12 @@ public interface CarePlanRepository extends JpaRepository<CarePlan, Long> {
             where cp.id = :carePlanId
             """)
     Optional<CarePlanPatientContext> findPatientContext(@Param("carePlanId") long carePlanId);
+
+    @Query("select cp.id from CarePlan cp where cp.order.id = :orderId")
+    Optional<Long> findIdByOrderId(@Param("orderId") Long orderId);
+
+    /** Read with a statement of its own: unlike findById it never answers from the persistence context. */
+    @Query("select cp.status from CarePlan cp where cp.id = :carePlanId")
+    Optional<CarePlan.Status> findStatusById(@Param("carePlanId") long carePlanId);
 }
 

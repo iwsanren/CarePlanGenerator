@@ -1,6 +1,10 @@
 package com.page24.backend.controller;
 
 import com.page24.backend.dto.CarePlanVersionResponse;
+import com.page24.backend.dto.PatientAllergiesResponse;
+import com.page24.backend.dto.ReturnVersionRequest;
+import com.page24.backend.dto.ReviewResponse;
+import com.page24.backend.dto.ReviewState;
 import com.page24.backend.entity.CarePlan;
 import com.page24.backend.entity.CarePlanVersion;
 import com.page24.backend.entity.Order;
@@ -33,6 +37,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -271,9 +276,14 @@ class CarePlanVersionControllerIntegrationTest {
         RuleCheckResult ruleCheck = new CarePlanRuleChecker().check("patient text Zqallergy", "Zqdrug", "Zqallergy");
         CarePlanVersionResponse response = new CarePlanVersionResponse(
                 1, CarePlanVersion.Source.UPLOADED, Instant.EPOCH, "someone", "patient text",
-                RuleStatus.REVIEW_NEEDED, RuleStatus.REVIEW_NEEDED, ruleCheck, false);
+                RuleStatus.REVIEW_NEEDED, RuleStatus.REVIEW_NEEDED, ruleCheck, false,
+                new ReviewResponse(ReviewState.RETURNED, "someone", Instant.EPOCH, "Zqreason", null), false, false);
 
         assertThat(response.toString()).contains("versionNo=1").doesNotContain("patient text", "Zqallergy");
+        assertThat(response.review().toString()).doesNotContain("Zqreason");
+        assertThat(new ReturnVersionRequest("Zqreason").toString()).doesNotContain("Zqreason");
+        assertThat(new PatientAllergiesResponse("Zqallergy", List.of("Zqother"), "Zqallergy").toString())
+                .doesNotContain("Zqallergy", "Zqother");
         // the pieces of a result are safe in a log on their own, too
         assertThat(ruleCheck.toString()).doesNotContain("Zqallergy", "Zqdrug");
         assertThat(ruleCheck.allergy().findings()).isNotEmpty();
