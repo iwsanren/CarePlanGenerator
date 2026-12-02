@@ -6,7 +6,10 @@ import { MemoryRouter } from 'react-router-dom'
 import { orderService } from '@/services/orderService'
 import { createTestQueryClient } from '@/test/utils'
 import { dashboardService } from '@/services/dashboardService'
-import { makeDashboardStats, makeListItem, makeOrder, makePage } from '@/test/fixtures'
+import { carePlanVersionService } from '@/services/carePlanVersionService'
+import {
+  makeAllergies, makeDashboardStats, makeListItem, makeOrder, makePage, makeVersionDetail, makeVersionSummary,
+} from '@/test/fixtures'
 import type { AuthState } from '@/auth/auth'
 import App from './App'
 
@@ -30,6 +33,9 @@ vi.mock('@/services/orderService', () => ({
 }))
 
 vi.mock('@/services/dashboardService', () => ({ dashboardService: { getStats: vi.fn() } }))
+vi.mock('@/services/carePlanVersionService', () => ({
+  carePlanVersionService: { getVersions: vi.fn(), getVersion: vi.fn(), getAllergies: vi.fn() },
+}))
 
 function signedIn(overrides: Partial<AuthState> = {}) {
   auth.state = {
@@ -56,6 +62,9 @@ beforeEach(() => {
   vi.mocked(orderService.getOrder).mockResolvedValue(makeOrder({ id: 7 }))
   vi.mocked(orderService.getCarePlanStatus).mockResolvedValue({ orderId: 7, status: 'completed' })
   vi.mocked(dashboardService.getStats).mockResolvedValue(makeDashboardStats())
+  vi.mocked(carePlanVersionService.getVersions).mockResolvedValue([makeVersionSummary()])
+  vi.mocked(carePlanVersionService.getVersion).mockResolvedValue(makeVersionDetail())
+  vi.mocked(carePlanVersionService.getAllergies).mockResolvedValue(makeAllergies())
   signedIn()
 })
 
@@ -78,6 +87,22 @@ describe('App routing', () => {
 
     expect(await screen.findByRole('heading', { name: 'Order #7' })).toBeInTheDocument()
     expect(orderService.getOrder).toHaveBeenCalledWith(7)
+  })
+
+  it('serves the version page at /orders/:id/versions, for an assistant as well (read only)', async () => {
+    renderApp('/orders/7/versions')
+
+    expect(await screen.findByRole('heading', { name: 'Order #7 · Care plan versions' })).toBeInTheDocument()
+    expect(await screen.findByText('v1 (current)')).toBeInTheDocument()
+    expect(carePlanVersionService.getVersions).toHaveBeenCalledWith(7)
+    expect(screen.queryByRole('button', { name: 'Approve this version' })).not.toBeInTheDocument()
+  })
+
+  it('a pharmacist gets the decision buttons on the version page', async () => {
+    signedIn({ pharmacist: true })
+    renderApp('/orders/7/versions')
+
+    expect(await screen.findByRole('button', { name: 'Approve this version' })).toBeInTheDocument()
   })
 
   it('renders only the layout for an unknown path (no crash)', () => {

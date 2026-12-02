@@ -1,4 +1,71 @@
-import type { ApiError, DashboardStats, OrderListItem, OrderResponse, PagedResponse } from '@/types'
+import type {
+  ApiError,
+  CarePlanVersionDetail,
+  CarePlanVersionSummary,
+  DashboardStats,
+  OrderListItem,
+  OrderResponse,
+  PagedResponse,
+  PatientAllergies,
+  RuleCheckResult,
+} from '@/types'
+
+/** A rule check result with nothing found; override the parts a test is about. */
+export function makeRuleCheck(overrides: Partial<RuleCheckResult> = {}): RuleCheckResult {
+  return {
+    rulesVersion: 1,
+    sections: {
+      status: 'NO_ISSUE_FOUND',
+      items: [
+        { section: 'PROBLEM_LIST', result: 'FOUND' },
+        { section: 'GOALS', result: 'FOUND' },
+        { section: 'INTERVENTIONS', result: 'FOUND' },
+        { section: 'MONITORING_PLAN', result: 'FOUND' },
+      ],
+    },
+    allergy: {
+      status: 'NO_ISSUE_FOUND',
+      reason: null,
+      checkedRecord: 'Penicillin',
+      unreadableEntries: 0,
+      totalFindings: 0,
+      truncated: false,
+      findings: [],
+    },
+    ...overrides,
+  }
+}
+
+/** One entry of the version list: generated, nobody decided yet. */
+export function makeVersionSummary(overrides: Partial<CarePlanVersionSummary> = {}): CarePlanVersionSummary {
+  return {
+    versionNo: 1,
+    source: 'GENERATED',
+    createdAt: '2026-11-01T09:42:00Z',
+    createdBy: 'system',
+    sectionStatus: 'NO_ISSUE_FOUND',
+    allergyStatus: 'NO_ISSUE_FOUND',
+    review: { state: 'UNREVIEWED', reviewedBy: null, reviewedAt: null },
+    ...overrides,
+  }
+}
+
+/** One version with content: the current one, so both decisions are open. */
+export function makeVersionDetail(overrides: Partial<CarePlanVersionDetail> = {}): CarePlanVersionDetail {
+  return {
+    ...makeVersionSummary(),
+    content: 'Problem list\n- Need for therapy\nGoals\n- Improve symptoms',
+    ruleCheck: makeRuleCheck(),
+    allergyRecordChanged: false,
+    canApprove: true,
+    canReturn: true,
+    ...overrides,
+  }
+}
+
+export function makeAllergies(overrides: Partial<PatientAllergies> = {}): PatientAllergies {
+  return { patientRecord: 'Penicillin', reportedByOrders: [], combined: 'Penicillin', ...overrides }
+}
 
 export function makeOrder(overrides: Partial<OrderResponse> = {}): OrderResponse {
   return {

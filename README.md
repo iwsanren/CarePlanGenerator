@@ -87,6 +87,7 @@ These screenshots show role-based UI controls. Spring Security independently enf
 - ✅ Async processing through a Redis queue (default) or Kafka with a transactional outbox, plus a polling API for generation status
 - ✅ Care plan download, regenerate, and manual upload
 - ✅ Care plan version history: every successful generation and upload is kept and can be read through the API
+- ✅ Version page (`/orders/{id}/versions`, linked from the order as "Version history"): the versions, their content, a line-by-line comparison of two versions (calculated in the browser), the rule check reminders, the patient's allergies, and for pharmacists approve / return with a reason. Assistants can read everything but not decide. The Download button on the order shows, but does not depend on, whether the current version is approved.
 - ✅ Adapter Pattern for ingesting orders from different external sources (JSON, XML, CSV)
 - ✅ CSV export/reporting endpoints and standalone Patient/Provider CRUD APIs
 - ✅ Keycloak login (Authorization Code + PKCE S256), JWT validation and role-based authorization (assistant / pharmacist)

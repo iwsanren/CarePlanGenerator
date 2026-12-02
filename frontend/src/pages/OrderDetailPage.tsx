@@ -11,7 +11,9 @@ import {
     useUploadCarePlan,
     isNotFoundError,
 } from '@/hooks/useOrders'
+import { useCarePlanVersions } from '@/hooks/useCarePlanVersions'
 import { orderService } from '@/services/orderService'
+import { approvalHintText } from '@/utils/ruleCheckText'
 import { UploadCarePlanModal } from '@/components/modals/UploadCarePlanModal'
 import { Button } from '@/components/ui/Button'
 import { cn, getStatusColor } from '@/utils/utils'
@@ -88,12 +90,15 @@ function NotFoundCard() {
 function CarePlanSection({
     order,
     statusPreview,
+    approvalHint,
     onRegenerate,
     onOpenUpload,
     regenerating,
 }: {
     order: OrderResponse
     statusPreview?: string
+    /** Where the current version stands with the pharmacists; shown next to Download, which it does not change. */
+    approvalHint?: string
     onRegenerate: () => void
     onOpenUpload: () => void
     regenerating: boolean
@@ -145,6 +150,7 @@ function CarePlanSection({
                             <Download className="mr-2 h-4 w-4" />
                             Download
                         </Button>
+                        {approvalHint && <span role="note" className="self-center text-sm text-gray-600">{approvalHint}</span>}
                         {auth.pharmacist && <Button variant="outline" size="sm" onClick={onRegenerate} disabled={regenerating}>
                             <RefreshCw className="mr-2 h-4 w-4" />
                             {regenerating ? 'Regenerating…' : 'Regenerate'}
@@ -195,6 +201,9 @@ export function OrderDetailPage() {
     // React requires hooks to be called in the same order on every render.
     const { data, isLoading, isError, error } = useOrder(id)
     const { data: statusData } = useCarePlanStatus(id)
+    // One more read, only for a completed plan: the newest version tells where the plan stands with the pharmacists.
+    // It is a hint next to Download; if it cannot be read there is no hint and nothing else changes.
+    const versions = useCarePlanVersions(id, data?.status === 'completed')
     const regenerateCarePlan = useRegenerateCarePlan()
     const uploadCarePlan = useUploadCarePlan()
     const [uploadModalOpen, setUploadModalOpen] = useState(false)
@@ -282,9 +291,16 @@ export function OrderDetailPage() {
 
             {/* Card B: Care Plan */}
             <Card title="Care Plan">
+                <Link
+                    to={`/orders/${order.id}/versions`}
+                    className="mb-3 inline-block text-sm text-blue-600 hover:underline"
+                >
+                    Version history
+                </Link>
                 <CarePlanSection
                     order={order}
                     statusPreview={statusData?.carePlanPreview}
+                    approvalHint={versions.data?.[0] && approvalHintText(versions.data[0])}
                     onRegenerate={() => regenerateCarePlan.mutate(order.id)}
                     onOpenUpload={() => setUploadModalOpen(true)}
                     regenerating={regenerateCarePlan.isPending}
