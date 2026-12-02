@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/Button'
 import { ReturnVersionModal } from '@/components/modals/ReturnVersionModal'
 import { isReviewConflictError, useApproveVersion, useReturnVersion } from '@/hooks/useCarePlanVersions'
-import { checksNeedAcknowledgement } from '@/utils/ruleCheckText'
+import { accountText, checksNeedAcknowledgement } from '@/utils/ruleCheckText'
 import { formatDateTime } from '@/utils/utils'
 import type { CarePlanVersionDetail } from '@/types'
 
@@ -16,6 +16,8 @@ interface ReviewPanelProps {
     pharmacist: boolean
     /** The newest older version that was approved, if any: it is not what the care plan says now. */
     earlierApprovedNo?: number
+    /** The signed-in account, to say "you" for it. */
+    viewer?: string
 }
 
 /**
@@ -24,7 +26,7 @@ interface ReviewPanelProps {
  * needs review, was only partly done, failed, or the allergy record changed after it, approving first asks for the
  * reviewer's confirmation that they have seen the results; the server only records that.
  */
-export function ReviewPanel({ orderId, version, pharmacist, earlierApprovedNo }: ReviewPanelProps) {
+export function ReviewPanel({ orderId, version, pharmacist, earlierApprovedNo, viewer }: ReviewPanelProps) {
     const approve = useApproveVersion(orderId)
     const returnVersion = useReturnVersion(orderId)
     const [acknowledged, setAcknowledged] = useState(false)
@@ -32,6 +34,7 @@ export function ReviewPanel({ orderId, version, pharmacist, earlierApprovedNo }:
 
     const { review, canApprove, canReturn } = version
     const needsAcknowledgement = canApprove && checksNeedAcknowledgement(version)
+    const reviewer = accountText(review.reviewedBy, viewer)
     const returnConflict = isReviewConflictError(returnVersion.error)
     const shownError = approve.error ?? (returnConflict ? returnVersion.error : null)
 
@@ -51,13 +54,14 @@ export function ReviewPanel({ orderId, version, pharmacist, earlierApprovedNo }:
         <section aria-label="Review" className="space-y-3 rounded-lg bg-white p-4 shadow">
             {review.state === 'APPROVED' && (
                 <p className="text-sm">
-                    Approved by {review.reviewedBy} on {formatDateTime(review.reviewedAt as string)}.
-                    {review.checksAcknowledged === true && ' They confirmed having seen the check results.'}
+                    Approved by {reviewer} on {formatDateTime(review.reviewedAt as string)}.
+                    {review.checksAcknowledged === true
+                        && ` ${reviewer === 'you' ? 'You' : 'They'} confirmed having seen the check results.`}
                 </p>
             )}
             {review.state === 'RETURNED' && (
                 <div className="text-sm">
-                    <p>Returned by {review.reviewedBy} on {formatDateTime(review.reviewedAt as string)}.</p>
+                    <p>Returned by {reviewer} on {formatDateTime(review.reviewedAt as string)}.</p>
                     <p className="mt-1 whitespace-pre-wrap break-words">Reason: {review.returnReason}</p>
                     <p className="mt-1 text-gray-600">
                         A returned version stays returned. To continue, regenerate the care plan or upload a new

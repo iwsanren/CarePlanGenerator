@@ -116,9 +116,20 @@ export function reviewTone(state: ReviewState, current: boolean): string {
     }
 }
 
+/**
+ * Who uploaded or decided, as the page names them: "you" for the signed-in account, otherwise the account id, which is
+ * all that is stored. `viewer` is the subject of the signed-in account's token.
+ */
+export function accountText(account: string | null, viewer?: string): string {
+    return viewer && account === viewer ? 'you' : String(account)
+}
+
 /** Where a version came from. The provider of the LLM is not recorded, so it is not shown. */
-export function versionOriginText(version: Pick<CarePlanVersionSummary, 'source' | 'versionNo' | 'createdBy'>): string {
-    if (version.source === 'UPLOADED') return `Uploaded by ${version.createdBy}`
+export function versionOriginText(
+    version: Pick<CarePlanVersionSummary, 'source' | 'versionNo' | 'createdBy'>,
+    viewer?: string,
+): string {
+    if (version.source === 'UPLOADED') return `Uploaded by ${accountText(version.createdBy, viewer)}`
     return version.versionNo === 1 ? 'First generation' : 'Regenerated'
 }
 
@@ -128,11 +139,12 @@ export function versionOriginText(version: Pick<CarePlanVersionSummary, 'source'
  */
 export function approvalHintText(
     newest: Pick<CarePlanVersionSummary, 'versionNo' | 'review'>,
+    viewer?: string,
 ): string {
     const { versionNo, review } = newest
     switch (review.state) {
         case 'APPROVED':
-            return `The current version (v${versionNo}) was approved by ${review.reviewedBy} on `
+            return `The current version (v${versionNo}) was approved by ${accountText(review.reviewedBy, viewer)} on `
                 + `${formatDateTime(review.reviewedAt as string)}.`
         case 'RETURNED':
             return `The current version (v${versionNo}) was returned and has not been approved.`

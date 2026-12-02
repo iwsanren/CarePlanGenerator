@@ -13,7 +13,7 @@ import { CarePlanVersionsPage } from './CarePlanVersionsPage'
 
 // Boundaries: auth is a stub (no keycloak-js), the two services are the HTTP layer. The page, its hooks, the
 // components and react-query run for real.
-const auth = vi.hoisted(() => ({ state: { pharmacist: true }, useAuth: vi.fn() }))
+const auth = vi.hoisted(() => ({ state: { pharmacist: true } as { pharmacist: boolean; subject?: string }, useAuth: vi.fn() }))
 vi.mock('@/auth/auth', () => ({ useAuth: auth.useAuth }))
 vi.mock('@/services/orderService', () => ({ orderService: { getOrder: vi.fn() } }))
 vi.mock('@/services/carePlanVersionService', () => ({
@@ -126,6 +126,19 @@ describe('CarePlanVersionsPage: the page', () => {
     expect(strip).toHaveTextContent('Allergies on file: Penicillin; Sulfa')
     expect(strip).toHaveTextContent('1 reported by orders')
     expect(screen.getByRole('link', { name: '← Back to order' })).toHaveAttribute('href', '/orders/7')
+  })
+
+  it('names the signed-in account "you", in the list and on the decision', async () => {
+    auth.state = { pharmacist: true, subject: 'acct-1' }
+    const { summaries, details } = threeVersions()
+    const mine = { ...APPROVED, reviewedBy: 'acct-1' }
+    serve([summaries[0], { ...summaries[1], review: mine }, summaries[2]], { ...details, 2: { ...details[2], review: mine } })
+    renderVersions()
+
+    const list = within(await screen.findByRole('list', { name: 'Versions' }))
+    expect(list.getByText('Uploaded by you')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /^v2/ }))
+    expect(await screen.findByText(/Approved by you on/)).toBeInTheDocument()
   })
 
   it('without the order (it failed to load) the rest of the page still works', async () => {

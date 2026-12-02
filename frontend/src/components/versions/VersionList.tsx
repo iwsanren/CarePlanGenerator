@@ -8,10 +8,12 @@ interface VersionListProps {
     versions: CarePlanVersionSummary[]
     selectedNo: number
     onSelect: (versionNo: number) => void
+    /** The signed-in account, to say "you" for it. */
+    viewer?: string
 }
 
 /** The versions of a care plan: number, when, where from, and where it stands with the pharmacists. */
-export function VersionList({ versions, selectedNo, onSelect }: VersionListProps) {
+export function VersionList({ versions, selectedNo, onSelect, viewer }: VersionListProps) {
     const currentNo = Math.max(...versions.map((version) => version.versionNo))
     return (
         <ul className="space-y-2" aria-label="Versions">
@@ -38,7 +40,7 @@ export function VersionList({ versions, selectedNo, onSelect }: VersionListProps
                                 </Chip>
                             </span>
                             <span className="mt-1 block text-gray-600">{formatDateTime(version.createdAt)}</span>
-                            <span className="block text-gray-600">{versionOriginText(version)}</span>
+                            <span className="block text-gray-600">{versionOriginText(version, viewer)}</span>
                         </button>
                     </li>
                 )

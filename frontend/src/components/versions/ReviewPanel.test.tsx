@@ -18,12 +18,12 @@ const DECIDED = { state: 'APPROVED' as const, reviewedBy: 'acct-2', reviewedAt: 
 
 function renderPanel(
   version: Partial<CarePlanVersionDetail> = {},
-  props: { pharmacist?: boolean; earlierApprovedNo?: number } = {},
+  props: { pharmacist?: boolean; earlierApprovedNo?: number; viewer?: string } = {},
 ) {
   return render(
     <QueryClientProvider client={createTestQueryClient()}>
       <ReviewPanel orderId={7} version={makeVersionDetail(version)} pharmacist={props.pharmacist ?? true}
-        earlierApprovedNo={props.earlierApprovedNo} />
+        earlierApprovedNo={props.earlierApprovedNo} viewer={props.viewer} />
     </QueryClientProvider>,
   )
 }
@@ -179,6 +179,20 @@ describe('what the panel says and offers', () => {
       `Approved by acct-2 on ${formatDateTime('2026-11-02T10:00:00Z')}. They confirmed having seen the check results.`)
     expect(screen.queryByRole('button', { name: 'Approve this version' })).not.toBeInTheDocument()
     expect(returnButton()).toBeEnabled()
+  })
+
+  it('one\'s own decision says "you", in the confirmation as well; someone else\'s keeps the account id', () => {
+    const { unmount } = renderPanel(
+      { review: { ...DECIDED, checksAcknowledged: true }, canApprove: false, canReturn: true }, { viewer: 'acct-2' })
+    expect(screen.getByText(/Approved by/)).toHaveTextContent(
+      `Approved by you on ${formatDateTime('2026-11-02T10:00:00Z')}. You confirmed having seen the check results.`)
+    unmount()
+
+    renderPanel({
+      review: { state: 'RETURNED', reviewedBy: 'acct-3', reviewedAt: '2026-11-02T11:00:00Z', returnReason: 'x' },
+      canApprove: false, canReturn: false,
+    }, { viewer: 'acct-2' })
+    expect(screen.getByText(/Returned by/)).toHaveTextContent('Returned by acct-3 on')
   })
 
   it('an approval that was recorded without the confirmation does not claim one', () => {

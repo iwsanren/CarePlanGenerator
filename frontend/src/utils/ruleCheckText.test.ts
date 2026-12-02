@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { formatDateTime } from './utils'
 import {
+  accountText,
   allergyStatusText,
   approvalHintText,
   checksNeedAcknowledgement,
@@ -129,6 +130,22 @@ describe('the words of the rule checks', () => {
     expect(versionOriginText({ source: 'GENERATED', versionNo: 1, createdBy: 'system' })).toBe('First generation')
     expect(versionOriginText({ source: 'GENERATED', versionNo: 3, createdBy: 'system' })).toBe('Regenerated')
     expect(versionOriginText({ source: 'UPLOADED', versionNo: 2, createdBy: 'acct-1' })).toBe('Uploaded by acct-1')
+  })
+
+  it('the signed-in account is "you"; anyone else is the account id, which is all that is stored', () => {
+    expect(accountText('acct-1', 'acct-1')).toBe('you')
+    expect(accountText('acct-2', 'acct-1')).toBe('acct-2')
+    expect(accountText('acct-1')).toBe('acct-1')
+    expect(accountText('acct-1', '')).toBe('acct-1')
+    expect(accountText('system', 'acct-1')).toBe('system')
+
+    expect(versionOriginText({ source: 'UPLOADED', versionNo: 2, createdBy: 'acct-1' }, 'acct-1'))
+      .toBe('Uploaded by you')
+    expect(versionOriginText({ source: 'GENERATED', versionNo: 1, createdBy: 'system' }, 'acct-1'))
+      .toBe('First generation')
+    expect(approvalHintText(makeVersionSummary({
+      versionNo: 2, review: { state: 'APPROVED', reviewedBy: 'acct-1', reviewedAt: '2026-11-02T10:00:00Z' },
+    }), 'acct-1')).toBe(`The current version (v2) was approved by you on ${formatDateTime('2026-11-02T10:00:00Z')}.`)
   })
 
   it('the hint next to Download says where the newest version stands', () => {

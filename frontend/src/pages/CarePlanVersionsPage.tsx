@@ -101,7 +101,7 @@ export function CarePlanVersionsPage() {
                         <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-500">
                             Version history
                         </h2>
-                        <VersionList versions={list} selectedNo={selectedNo} onSelect={setChosenNo} />
+                        <VersionList versions={list} selectedNo={selectedNo} onSelect={setChosenNo} viewer={auth.subject} />
                     </section>
 
                     <div className="space-y-4">
@@ -183,6 +183,7 @@ export function CarePlanVersionsPage() {
                                 orderId={id}
                                 version={detail.data}
                                 pharmacist={auth.pharmacist}
+                                viewer={auth.subject}
                                 earlierApprovedNo={earlierApproved?.versionNo}
                             />
                         )}

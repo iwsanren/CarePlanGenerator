@@ -17,7 +17,7 @@ import { approvalHintText } from '@/utils/ruleCheckText'
 import { UploadCarePlanModal } from '@/components/modals/UploadCarePlanModal'
 import { Button } from '@/components/ui/Button'
 import { cn, getStatusColor } from '@/utils/utils'
-import type { OrderResponse } from '@/types'
+import type { CarePlanVersionSummary, OrderResponse } from '@/types'
 import { ordersListPath } from '@/utils/orderSearchUrl'
 
 /* ------------------------------------------------------------------ */
@@ -90,15 +90,15 @@ function NotFoundCard() {
 function CarePlanSection({
     order,
     statusPreview,
-    approvalHint,
+    newestVersion,
     onRegenerate,
     onOpenUpload,
     regenerating,
 }: {
     order: OrderResponse
     statusPreview?: string
-    /** Where the current version stands with the pharmacists; shown next to Download, which it does not change. */
-    approvalHint?: string
+    /** The newest version: where it stands with the pharmacists is shown next to Download, which it does not change. */
+    newestVersion?: CarePlanVersionSummary
     onRegenerate: () => void
     onOpenUpload: () => void
     regenerating: boolean
@@ -150,7 +150,9 @@ function CarePlanSection({
                             <Download className="mr-2 h-4 w-4" />
                             Download
                         </Button>
-                        {approvalHint && <span role="note" className="self-center text-sm text-gray-600">{approvalHint}</span>}
+                        {newestVersion && <span role="note" className="self-center text-sm text-gray-600">
+                            {approvalHintText(newestVersion, auth.subject)}
+                        </span>}
                         {auth.pharmacist && <Button variant="outline" size="sm" onClick={onRegenerate} disabled={regenerating}>
                             <RefreshCw className="mr-2 h-4 w-4" />
                             {regenerating ? 'Regenerating…' : 'Regenerate'}
@@ -300,7 +302,7 @@ export function OrderDetailPage() {
                 <CarePlanSection
                     order={order}
                     statusPreview={statusData?.carePlanPreview}
-                    approvalHint={versions.data?.[0] && approvalHintText(versions.data[0])}
+                    newestVersion={versions.data?.[0]}
                     onRegenerate={() => regenerateCarePlan.mutate(order.id)}
                     onOpenUpload={() => setUploadModalOpen(true)}
                     regenerating={regenerateCarePlan.isPending}

@@ -12,7 +12,7 @@ import { OrderDetailPage } from './OrderDetailPage'
 // Mock boundaries (see OrdersPage.test.tsx for the reasoning): '@/auth/auth' is replaced
 // by a stub so keycloak-js is never loaded, and orderService is the HTTP boundary.
 // The page, its hooks and react-query run for real.
-const auth = vi.hoisted(() => ({ state: { pharmacist: false }, useAuth: vi.fn() }))
+const auth = vi.hoisted(() => ({ state: { pharmacist: false } as { pharmacist: boolean; subject?: string }, useAuth: vi.fn() }))
 vi.mock('@/auth/auth', () => ({ useAuth: auth.useAuth }))
 vi.mock('@/services/orderService', () => ({
   orderService: {
@@ -366,6 +366,17 @@ describe('OrderDetailPage: version history and approval hint', () => {
 
     expect(await screen.findByRole('note')).toHaveTextContent(
       `The current version (v3) was approved by acct-2 on ${formatDateTime('2026-11-02T10:00:00Z')}.`)
+  })
+
+  it('says "you" when the signed-in account approved it', async () => {
+    auth.state = { pharmacist: true, subject: 'acct-2' }
+    serve(makeOrder({ status: 'completed' }))
+    versions.getVersions.mockResolvedValue([makeVersionSummary({
+      versionNo: 3, review: { state: 'APPROVED', reviewedBy: 'acct-2', reviewedAt: '2026-11-02T10:00:00Z' },
+    })])
+    renderDetail()
+
+    expect(await screen.findByRole('note')).toHaveTextContent('The current version (v3) was approved by you on')
   })
 
   it('a returned version is not described as approved', async () => {
