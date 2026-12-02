@@ -186,3 +186,75 @@ export interface DashboardStats {
     topMedications: DashboardMedicationCount[]
     providerStats: DashboardProviderStats[]
 }
+
+/* ------------------------------------------------------------------ */
+/* Care plan versions: rule checks and approval                        */
+/* ------------------------------------------------------------------ */
+
+/** Outcome of one rule check. A reminder, never a clearance: there is no "passed". */
+export type RuleStatus = 'REVIEW_NEEDED' | 'NO_ISSUE_FOUND' | 'PARTIALLY_CHECKED' | 'NOT_CHECKED' | 'ERROR'
+export type NotCheckedReason = 'CHECK_NOT_RUN' | 'NO_ALLERGY_RECORD' | 'NO_KNOWN_ALLERGIES' | 'UNREADABLE_RECORD'
+export type RequiredSection = 'PROBLEM_LIST' | 'GOALS' | 'INTERVENTIONS' | 'MONITORING_PLAN'
+export type SectionResult = 'FOUND' | 'EMPTY' | 'MISSING'
+export type FindingKind = 'CONFLICT' | 'MENTION' | 'CONTRADICTS_RECORD'
+export type FindingLocation = 'ORDER_MEDICATION' | 'PLAN'
+
+export interface AllergyFinding {
+    kind: FindingKind
+    allergy: string                   // the allergy record entry that matched
+    term: string                      // the drug word found
+    location: FindingLocation
+    line: number                      // line of the plan counted from 1; 0 for the order medication
+}
+
+export interface RuleCheckResult {
+    rulesVersion: number              // 0: the version was written before the checks existed
+    sections: { status: RuleStatus; items: { section: RequiredSection; result: SectionResult }[] }
+    allergy: {
+        status: RuleStatus
+        reason: NotCheckedReason | null
+        checkedRecord: string         // the allergy text the check ran against
+        unreadableEntries: number
+        totalFindings: number
+        truncated: boolean
+        findings: AllergyFinding[]
+    }
+}
+
+export type ReviewState = 'UNREVIEWED' | 'APPROVED' | 'RETURNED'
+
+/** The latest decision on a version. `returnReason` and `checksAcknowledged` come with the detail only. */
+export interface ReviewInfo {
+    state: ReviewState
+    reviewedBy: string | null
+    reviewedAt: string | null
+    returnReason?: string | null
+    checksAcknowledged?: boolean | null
+}
+
+/** One entry of GET /orders/{id}/careplan/versions (newest first), without content. */
+export interface CarePlanVersionSummary {
+    versionNo: number
+    source: 'GENERATED' | 'UPLOADED'
+    createdAt: string
+    createdBy: string
+    sectionStatus: RuleStatus
+    allergyStatus: RuleStatus
+    review: ReviewInfo
+}
+
+/** GET /orders/{id}/careplan/versions/{n} */
+export interface CarePlanVersionDetail extends CarePlanVersionSummary {
+    content: string
+    ruleCheck: RuleCheckResult | null // null only when the stored result could not be read
+    allergyRecordChanged: boolean | null
+    canApprove: boolean
+    canReturn: boolean
+}
+
+/** GET /orders/{id}/careplan/allergies */
+export interface PatientAllergies {
+    patientRecord: string | null
+    reportedByOrders: string[]
+    combined: string | null
+}

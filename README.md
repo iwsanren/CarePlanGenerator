@@ -87,6 +87,7 @@ These screenshots show role-based UI controls. Spring Security independently enf
 - ✅ Async processing through a Redis queue (default) or Kafka with a transactional outbox, plus a polling API for generation status
 - ✅ Care plan download, regenerate, and manual upload
 - ✅ Care plan version history: every successful generation and upload is kept and can be read through the API
+- ✅ Version page (`/orders/{id}/versions`, linked from the order as "Version history"): the versions, their content, a line-by-line comparison of two versions (calculated in the browser), the rule check reminders, the patient's allergies, and for pharmacists approve / return with a reason. Assistants can read everything but not decide. The Download button on the order shows, but does not depend on, whether the current version is approved.
 - ✅ Adapter Pattern for ingesting orders from different external sources (JSON, XML, CSV)
 - ✅ CSV export/reporting endpoints and standalone Patient/Provider CRUD APIs
 - ✅ Keycloak login (Authorization Code + PKCE S256), JWT validation and role-based authorization (assistant / pharmacist)
@@ -323,6 +324,13 @@ GET /api/v1/orders/{id}/careplan/download
 # Version history: the list (no content), then one version with its content
 GET /api/v1/orders/{id}/careplan/versions
 GET /api/v1/orders/{id}/careplan/versions/{versionNo}
+
+# A pharmacist approves a version, or returns it with a reason (see "Approving and returning a version")
+POST /api/v1/orders/{id}/careplan/versions/{versionNo}/approve
+POST /api/v1/orders/{id}/careplan/versions/{versionNo}/return
+
+# The allergies the rule checks read: the patient record, what orders reported, and the two together
+GET /api/v1/orders/{id}/careplan/allergies
 ```
 
 `regenerate` and `careplan/upload` return a business error while a generation is already `PROCESSING` for that order. `careplan/download` returns a business error unless the care plan is `COMPLETED`.
@@ -343,6 +351,22 @@ Every version also carries the result of two rule checks, written in the same ro
 Limits: the drug table is a small demo table and **has not been checked clinically**. Cross-reactions (penicillin and cephalosporins), misspelled names, brand names and excipients that are not in it are not found. A plan that says a drug was stopped is still reported, and "Avoid ibuprofen, naproxen" reports naproxen: when in doubt the check reports. A result is not recalculated when the patient's allergies change; the detail of a version says `allergyRecordChanged` instead. Versions written before the checks existed (migration V8) have no result and are `NOT_CHECKED` with the reason `CHECK_NOT_RUN`; they are never filled in afterwards. If a check itself fails, the version is still written, with the status `ERROR`; a failing database query fails the write like any other.
 
 The version list has `sectionStatus` and `allergyStatus` for each entry. One version returns, besides the content, `ruleCheck` (rules version, the result per section, the allergy text the check ran against, and the findings with the allergy entry, the drug word, where it was found and the line) and `allergyRecordChanged`. The result holds the allergy text and is patient data like the plan; it holds no piece of the plan, and nothing in it is logged.
+
+#### Approving and returning a version
+
+A pharmacist can approve a version of a care plan, or return it with a reason. Assistants can read the decisions but not make them (pharmacist role, checked at the URL and on the service method). Every decision is a row in `care_plan_version_reviews` (migration V9) with who decided and when; rows are only added, and the state of a version is its latest row. No row means `UNREVIEWED`. The person who uploaded a version may approve it themselves; the account id is recorded.
+
+| Question | Rule |
+|---|---|
+| Which version can be decided on? | Only the **current** one: the latest version, while the care plan is `COMPLETED`. Older versions are read only and keep the decision they had. While a regeneration runs there is nothing to decide on. Otherwise 409 `CAREPLAN_VERSION_NOT_CURRENT`. |
+| What can follow what? | An undecided version can be approved or returned. An approved one can still be returned (the way back, with a reason). A returned one is final: the way on is a new version (regenerate or upload). Anything else is 409 `CAREPLAN_VERSION_STATE_INVALID`. |
+| A new version appears | It starts as `UNREVIEWED`. An approval never carries over to the next version, and the approval of an older version does not mean that the current plan is approved. |
+| An approval and a regeneration, upload or second reviewer at the same time | The decision first locks the care plan row (the lock the writers of versions take), then reads what it depends on, so each pair is decided before or after the other, never in between. |
+| Does a check result block an approval? | No. The check results are reminders. The page asks the reviewer to confirm that they have seen them when a check needs review or the allergy record changed, and sends `checksAcknowledged` with the approval. The server only records it. |
+
+`return` needs `{"reason": "..."}`: required, at most 1000 characters (400 `RETURN_REASON_REQUIRED` / `RETURN_REASON_TOO_LONG`). The reason can contain patient data. It is stored only in the decision row and returned only in the detail of that version. It is not written to the audit events (which hold who, when and which order, as for every other action), not to the application log, and not repeated in any error. Returning does not regenerate anything.
+
+The version list has `review` (`state`, `reviewedBy`, `reviewedAt`) for each entry. The detail also has the reason and `checksAcknowledged`, and `canApprove` / `canReturn`, which say what the current state allows (the server checks the same rules). Downloads and exports are not changed by approvals: they give the current content whether or not it is approved.
 
 #### Listing and searching orders
 

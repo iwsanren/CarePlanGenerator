@@ -2,15 +2,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { orderService } from '@/services/orderService'
+import { carePlanVersionService } from '@/services/carePlanVersionService'
 import { renderPage } from '@/test/utils'
-import { makeApiError, makeOrder } from '@/test/fixtures'
+import { makeApiError, makeOrder, makeVersionSummary } from '@/test/fixtures'
+import { formatDateTime } from '@/utils/utils'
 import type { OrderResponse } from '@/types'
 import { OrderDetailPage } from './OrderDetailPage'
 
 // Mock boundaries (see OrdersPage.test.tsx for the reasoning): '@/auth/auth' is replaced
 // by a stub so keycloak-js is never loaded, and orderService is the HTTP boundary.
 // The page, its hooks and react-query run for real.
-const auth = vi.hoisted(() => ({ state: { pharmacist: false }, useAuth: vi.fn() }))
+const auth = vi.hoisted(() => ({ state: { pharmacist: false } as { pharmacist: boolean; subject?: string }, useAuth: vi.fn() }))
 vi.mock('@/auth/auth', () => ({ useAuth: auth.useAuth }))
 vi.mock('@/services/orderService', () => ({
   orderService: {
@@ -21,7 +23,10 @@ vi.mock('@/services/orderService', () => ({
     downloadCarePlan: vi.fn(),
   },
 }))
+// The page reads the version list once more for a completed order (the hint next to Download).
+vi.mock('@/services/carePlanVersionService', () => ({ carePlanVersionService: { getVersions: vi.fn() } }))
 const service = vi.mocked(orderService)
+const versions = vi.mocked(carePlanVersionService)
 
 function renderDetail(id: string | number = 7) {
   return renderPage(<OrderDetailPage />, { route: `/orders/${id}`, path: '/orders/:id' })
@@ -44,6 +49,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   auth.state = { pharmacist: false }
   auth.useAuth.mockImplementation(() => auth.state)
+  versions.getVersions.mockResolvedValue([])
 })
 
 describe('OrderDetailPage: loading and failures', () => {
@@ -328,6 +334,99 @@ describe('OrderDetailPage: download', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Download' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Download failed. Please try again.')
+  })
+})
+
+describe('OrderDetailPage: version history and approval hint', () => {
+  const hint = () => screen.queryByRole('note')
+
+  it('has a "Version history" link to the versions page, for any role and any status', async () => {
+    serve(makeOrder({ id: 7, status: 'failed', carePlanContent: null }))
+    renderDetail()
+
+    expect(await screen.findByRole('link', { name: 'Version history' })).toHaveAttribute('href', '/orders/7/versions')
+  })
+
+  it('a completed order reads the version list once and says that the current version is not approved yet', async () => {
+    serve(makeOrder({ status: 'completed' }))
+    versions.getVersions.mockResolvedValue([makeVersionSummary({ versionNo: 2 }), makeVersionSummary({ versionNo: 1 })])
+    renderDetail()
+
+    expect(await screen.findByRole('note')).toHaveTextContent('The current version (v2) has not been approved.')
+    expect(versions.getVersions).toHaveBeenCalledTimes(1)
+    expect(versions.getVersions).toHaveBeenCalledWith(7)
+  })
+
+  it('says who approved it and when', async () => {
+    serve(makeOrder({ status: 'completed' }))
+    versions.getVersions.mockResolvedValue([makeVersionSummary({
+      versionNo: 3, review: { state: 'APPROVED', reviewedBy: 'acct-2', reviewedAt: '2026-11-02T10:00:00Z' },
+    })])
+    renderDetail()
+
+    expect(await screen.findByRole('note')).toHaveTextContent(
+      `The current version (v3) was approved by acct-2 on ${formatDateTime('2026-11-02T10:00:00Z')}.`)
+  })
+
+  it('says "you" when the signed-in account approved it', async () => {
+    auth.state = { pharmacist: true, subject: 'acct-2' }
+    serve(makeOrder({ status: 'completed' }))
+    versions.getVersions.mockResolvedValue([makeVersionSummary({
+      versionNo: 3, review: { state: 'APPROVED', reviewedBy: 'acct-2', reviewedAt: '2026-11-02T10:00:00Z' },
+    })])
+    renderDetail()
+
+    expect(await screen.findByRole('note')).toHaveTextContent('The current version (v3) was approved by you on')
+  })
+
+  it('a returned version is not described as approved', async () => {
+    serve(makeOrder({ status: 'completed' }))
+    versions.getVersions.mockResolvedValue([makeVersionSummary({
+      versionNo: 1, review: { state: 'RETURNED', reviewedBy: 'acct-2', reviewedAt: '2026-11-02T10:00:00Z' },
+    })])
+    renderDetail()
+
+    expect(await screen.findByRole('note')).toHaveTextContent(
+      'The current version (v1) was returned and has not been approved.')
+  })
+
+  it('the hint changes nothing: Download works as before, approved or not', async () => {
+    serve(makeOrder({ id: 7, status: 'completed' }))
+    versions.getVersions.mockResolvedValue([makeVersionSummary()])
+    service.downloadCarePlan.mockResolvedValue(undefined)
+    renderDetail()
+    await screen.findByRole('note')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Download' }))
+
+    expect(service.downloadCarePlan).toHaveBeenCalledWith(7)
+  })
+
+  it('no versions yet: no hint, and the page works', async () => {
+    serve(makeOrder({ status: 'completed' }))
+    renderDetail()
+    expect(await screen.findByRole('button', { name: 'Download' })).toBeInTheDocument()
+    await waitFor(() => expect(versions.getVersions).toHaveBeenCalled())
+    expect(hint()).not.toBeInTheDocument()
+  })
+
+  it('a list that cannot be read: no hint, and the page works', async () => {
+    serve(makeOrder({ status: 'completed' }))
+    versions.getVersions.mockRejectedValue(makeApiError('down', { status: 403 }))
+    renderDetail()
+
+    expect(await screen.findByRole('button', { name: 'Download' })).toBeInTheDocument()
+    await waitFor(() => expect(versions.getVersions).toHaveBeenCalled())
+    expect(hint()).not.toBeInTheDocument()
+  })
+
+  it.each(['pending', 'processing', 'failed'] as const)('a %s order does not read the version list at all', async (status) => {
+    serve(makeOrder({ status, carePlanContent: null }))
+    renderDetail()
+    await screen.findByRole('heading', { name: 'Order #7' })
+
+    expect(versions.getVersions).not.toHaveBeenCalled()
+    expect(hint()).not.toBeInTheDocument()
   })
 })
 

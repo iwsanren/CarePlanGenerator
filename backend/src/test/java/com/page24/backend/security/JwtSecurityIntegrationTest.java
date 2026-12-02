@@ -157,6 +157,12 @@ class JwtSecurityIntegrationTest {
                 .header("Authorization", "Bearer " + access)).andExpect(status().isForbidden());
         mvc.perform(multipart("/api/v1/orders/" + order.getId() + "/careplan/upload")
                 .param("content", "forbidden").header("Authorization", "Bearer " + access)).andExpect(status().isForbidden());
+        // approving and returning a care plan version is for pharmacists, already at the URL
+        mvc.perform(post("/api/v1/orders/" + order.getId() + "/careplan/versions/1/approve")
+                .header("Authorization", "Bearer " + access)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/orders/" + order.getId() + "/careplan/versions/1/return")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"forbidden\"}")
+                .header("Authorization", "Bearer " + access)).andExpect(status().isForbidden());
         for (String path : List.of("/api/v1/export", "/api/v1/export/", "/api/v1/reports/orders/export"))
             mvc.perform(get(path).header("Authorization", "Bearer " + access)).andExpect(status().isForbidden());
         mvc.perform(delete("/api/v1/patients/" + order.getPatient().getId())

@@ -70,10 +70,13 @@ class CarePlanVersionSchemaPostgresTest {
 
             OrderResponse order = completedOrderWithTwoVersions(second);
             assertThat(versionCount()).isEqualTo(2);
+            second.getBean(CarePlanReviewService.class).approve(order.getId(), 2, true);
+            assertThat(reviewCount()).isEqualTo(1);
 
             second.getBean(PatientService.class).deletePatient(order.getPatientId());
 
             assertThat(versionCount()).isZero();
+            assertThat(reviewCount()).isZero();
         }
     }
 
@@ -85,6 +88,7 @@ class CarePlanVersionSchemaPostgresTest {
             order = completedOrderWithTwoVersions(before);
         }
         // Back to the state before this change: the tables and data of the application, no versions, V6 not run.
+        jdbc.execute("DROP TABLE care_plan_version_reviews");
         jdbc.execute("DROP TABLE care_plan_versions");
         // V6 and everything after it, or Flyway refuses to run a migration below one already applied. The later
         // migrations can run a second time.
@@ -101,10 +105,13 @@ class CarePlanVersionSchemaPostgresTest {
             // and the next change continues from there
             upgraded.getBean(OrderService.class).uploadCarePlan(order.getId(), "third text", null);
             assertThat(versionCount()).isEqualTo(2);
+            upgraded.getBean(CarePlanReviewService.class).approve(order.getId(), 2, false);
+            assertThat(reviewCount()).isEqualTo(1);
 
             upgraded.getBean(PatientService.class).deletePatient(order.getPatientId());
 
             assertThat(versionCount()).isZero();
+            assertThat(reviewCount()).isZero();
         }
     }
 
@@ -137,6 +144,13 @@ class CarePlanVersionSchemaPostgresTest {
                 JOIN information_schema.referential_constraints r ON r.constraint_name = c.conname
                 WHERE c.conrelid = 'care_plan_versions'::regclass AND c.contype = 'f'""", String.class);
         assertThat(keys).containsExactly("fk_care_plan_versions_care_plan CASCADE");
+        // the decisions on the versions: one key as well, whichever of Flyway and Hibernate came first
+        assertThat(jdbc.queryForList("""
+                SELECT c.conname || ' ' || r.delete_rule
+                FROM pg_constraint c
+                JOIN information_schema.referential_constraints r ON r.constraint_name = c.conname
+                WHERE c.conrelid = 'care_plan_version_reviews'::regclass AND c.contype = 'f'""", String.class))
+                .containsExactly("fk_care_plan_version_reviews_version CASCADE");
         assertThat(jdbc.queryForList("""
                 SELECT conname FROM pg_constraint
                 WHERE conrelid = 'care_plan_versions'::regclass AND contype = 'u'""", String.class))
@@ -145,6 +159,10 @@ class CarePlanVersionSchemaPostgresTest {
 
     private int versionCount() {
         return jdbc.queryForObject("SELECT count(*) FROM care_plan_versions", Integer.class);
+    }
+
+    private int reviewCount() {
+        return jdbc.queryForObject("SELECT count(*) FROM care_plan_version_reviews", Integer.class);
     }
 
     /** Datasource, Flyway and JPA in the order of the real application, and the services these tests call. */
@@ -160,7 +178,7 @@ class CarePlanVersionSchemaPostgresTest {
     @EnableJpaRepositories("com.page24.backend.repository")
     @Import({OrderService.class, OrderMapper.class, PatientService.class, PatientMapper.class,
             PatientDetailMapper.class, CarePlanVersionRecorder.class, CarePlanAllergies.class,
-            CarePlanRuleChecker.class})
+            CarePlanRuleChecker.class, CarePlanReviewService.class})
     static class TestApplication {
 
         @Bean
