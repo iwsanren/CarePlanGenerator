@@ -104,6 +104,7 @@ public class SecurityConfig {
                                     "/api/v1/orders/*/careplan/upload",
                                     "/api/v1/orders/*/careplan/versions/*/approve",
                                     "/api/v1/orders/*/careplan/versions/*/return").hasRole("PHARMACIST")
+                            .requestMatchers("/api/v1/order-imports", "/api/v1/order-imports/**").hasRole("PHARMACIST")
                             .requestMatchers(HttpMethod.DELETE, "/api/v1/patients/**",
                                     "/api/v1/providers/**").hasRole("PHARMACIST")
                             .requestMatchers("/api/v1/**").hasAnyRole("ASSISTANT", "PHARMACIST")

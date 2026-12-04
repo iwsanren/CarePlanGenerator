@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.security.access.prepost.PreAuthorize;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -60,6 +61,24 @@ public class IntakeService {
                 payload.getClinicalNotes(),
                 confirm
         );
+        validateMappedRequest(mappedRequest);
+        return orderService.createOrder(mappedRequest);
+    }
+
+    /**
+     * One row of a bulk import: Hospital D values by column name, plus the allergies column that only the import
+     * has. Never confirmed: nobody has seen the warnings of a row, so a row that needs confirmation is refused.
+     */
+    public OrderResponse createFromHospitalDRow(Map<String, String> columns, String allergies) {
+        HospitalDAdapter hospitalDAdapter = intakeAdapterFactory.getAdapter("hospital-d", HospitalDAdapter.class);
+        HospitalDAdapter.HospitalDPayload payload = hospitalDAdapter.fromColumns(columns);
+
+        InternalOrder internalOrder = hospitalDAdapter.transform(payload);
+        internalOrder.getPatient().setAllergies(allergies == null || allergies.isBlank() ? null : allergies.trim());
+        hospitalDAdapter.validate(internalOrder);
+
+        CreateOrderRequest mappedRequest = toCreateOrderRequest(
+                internalOrder, payload.getMedicationHistory(), payload.getClinicalNotes(), false);
         validateMappedRequest(mappedRequest);
         return orderService.createOrder(mappedRequest);
     }

@@ -89,6 +89,7 @@ These screenshots show role-based UI controls. Spring Security independently enf
 - ✅ Care plan version history: every successful generation and upload is kept and can be read through the API
 - ✅ Version page (`/orders/{id}/versions`, linked from the order as "Version history"): the versions, their content, a line-by-line comparison of two versions (calculated in the browser), the rule check reminders, the patient's allergies, and for pharmacists approve / return with a reason. Assistants can read everything but not decide. The Download button on the order shows, but does not depend on, whether the current version is approved.
 - ✅ Adapter Pattern for ingesting orders from different external sources (JSON, XML, CSV)
+- ✅ Bulk order import from a CSV file with Spring Batch: a result per row, restartable without creating an order twice (API only, pharmacist; see [Bulk order import](#bulk-order-import))
 - ✅ CSV export/reporting endpoints and standalone Patient/Provider CRUD APIs
 - ✅ Keycloak login (Authorization Code + PKCE S256), JWT validation and role-based authorization (assistant / pharmacist)
 - ✅ Operator audit records for creation, regeneration, uploads, downloads, exports and restricted deletes
@@ -162,7 +163,7 @@ These defaults are **local development only**. Supply independent credentials th
 | `pharmacist` | `PharmacistDemo123!` | `careplan-api` client role `PHARMACIST` |
 | `admin` | `local-admin-only` | Keycloak administration in the master realm; no application staff role |
 
-All `/api/v1/**` endpoints require a valid employee access token. Assistants can view/create/update basic records and download completed plans. Pharmacists additionally regenerate/upload plans, use both export endpoints and delete patients/providers (subject to existing business constraints). Frontend visibility is supplemented by independent backend URL and service checks. A verified account with no staff role receives 403.
+All `/api/v1/**` endpoints require a valid employee access token. Assistants can view/create/update basic records and download completed plans. Pharmacists additionally regenerate/upload plans, import orders from a CSV file, use both export endpoints and delete patients/providers (subject to existing business constraints). Frontend visibility is supplemented by independent backend URL and service checks. A verified account with no staff role receives 403.
 
 <details>
 <summary>Authentication details (login flow, realm import, tokens, environment)</summary>
@@ -424,7 +425,68 @@ If a duplicate triggers a warning, resubmit with `?confirm=true`, e.g. `POST /ap
 Allergies per source:
 - **clinic-b (JSON):** the entries of `allergies`, as sent. A missing or empty array means "not recorded".
 - **pharma-corp (XML):** `AllergyInformation`. Entries are `<Allergy>Penicillin</Allergy>` or `<Allergy><AllergenName>…</AllergenName><Reaction>…</Reaction></Allergy>` (an assumed format; the partner sample only has an empty list). `HasKnownAllergies=false` with a completely empty `AllergyList` is stored as `No known allergies`; anything that cannot be read is stored as `Known allergies, not specified`.
-- **hospital-d (CSV):** the format has no allergy column.
+- **hospital-d (CSV):** the format has no allergy column; this endpoint reads one data row and ignores other columns. The [bulk import](#bulk-order-import) accepts an optional `allergies` column.
+
+### Bulk order import
+
+A pharmacist uploads a CSV file; a Spring Batch job creates one order per row, in the background. Each row goes through the same validation, duplicate detection and queueing as the intake endpoints, and each created order starts one care plan generation. There is no page for it yet, and it is not part of the Lambda profile.
+
+```bash
+POST /api/v1/order-imports                 # multipart/form-data, part "file"; 202 {"importId": 1}
+GET  /api/v1/order-imports/{id}            # status, counts and the result of every row
+POST /api/v1/order-imports/{id}/restart    # run an import again that did not complete
+```
+
+```bash
+curl -X POST http://localhost:8080/api/v1/order-imports -H "Authorization: Bearer $TOKEN" -F "file=@orders.csv"
+```
+
+#### The file
+
+The Hospital D columns, with a **required header row** naming each of them once, in any order. `allergies` may be added; any other column refuses the file, so that nothing in it is dropped without notice.
+
+```csv
+source_system,request_id,created_at,pt_id,pt_given,pt_family,pt_dob_yyyymmdd,doc_npi,doc_full_name,drug_label,dx_primary,dx_extra,med_hist_blob,clinical_note_blob,allergies
+EXAMPLE,REQ-1,2026-01-15T10:00:00Z,000001,Test,Patient,20000101,0000000001,Dr. Demo Provider,IVIG,G70.00,I10|K21.9,Example medication 10mg daily,"Synthetic note, line one
+line two",Penicillin
+```
+
+`pt_id` is the MRN, `dx_extra` is separated by `|`, `med_hist_blob` by `;`. UTF-8 (a byte order mark is fine). A quoted value may contain commas, line breaks and doubled quotes (`""`). Limits: 256 KB and 50 data rows (`careplan.import.max-file-size`, `careplan.import.max-rows`).
+
+A file that is wrong as a whole is refused with `400` and nothing is stored: `IMPORT_FILE_EMPTY`, `IMPORT_FILE_TOO_LARGE`, `IMPORT_TOO_MANY_ROWS`, `IMPORT_HEADER_INVALID`, `IMPORT_FILE_NOT_UTF8`, `IMPORT_FILE_MALFORMED` (above 1 MB the server answers `413`).
+
+#### Results
+
+`status` is `QUEUED`, `RUNNING`, `COMPLETED`, `FAILED`, `INTERRUPTED` (the application stopped during the run) or `NOT_STARTED` (accepted, but never run). `COMPLETED` means that every row has a result, not that every row created an order. Each row has its `lineNumber` (the line of the file the row starts on), `outcome` (`CREATED` with `orderId`, or `FAILED`), and codes. No value from the file is kept in a result.
+
+| `errorCode` of a row | Meaning |
+|---|---|
+| `VALIDATION_FAILED` | A field is missing or badly formatted; `errorFields` names it |
+| `INVALID_DATE_OF_BIRTH` | Not a real `yyyyMMdd` date |
+| `DUPLICATE_ORDER_SAME_DAY`, `DUPLICATE_NPI_NAME_MISMATCH` | Blocked, as on `POST /api/v1/orders` |
+| `CONFIRMATION_REQUIRED` | A warning that needs a person (`warningCodes` says which): possible duplicate, MRN conflict, allergies that differ from the record or could not be saved |
+| `ROW_COLUMN_COUNT` | The row has more or fewer values than the header |
+| `ROW_REJECTED_BY_DATABASE` | The database refused a value, for example a text longer than its column |
+
+**The import never confirms a warning.** A `CONFIRMATION_REQUIRED` row creates nothing and changes no patient record. Review it, then enter that order on the New Order page (or an intake endpoint) and confirm it there. Warnings that need no confirmation are listed on `CREATED` rows. Rows with a result are final: to try a refused row again, correct it and upload it in a new file.
+
+#### Technical failures and restart
+
+A failure that is not about the row (database or queue unavailable, a programming error) stops the job: `status` is `FAILED`, `stoppedAtLine` is the line it stopped at and `stoppedReason` the class name of the error (`stoppedAtLine` 0: the stored file could not be read). The rows before it keep their results and orders.
+
+1. Repair the cause (see the application log) and call `restart`. Rows that have a result are skipped: an order and the result of its row are committed in one transaction, so a restart cannot create it twice. The remaining orders are created in the name of whoever restarted.
+2. **If it stops at the same line again** and the cause is that row, restarting will not get past it. Remove that line from your file and **upload the whole file again**. The rows already imported are not created twice: the duplicate check refuses them (`DUPLICATE_ORDER_SAME_DAY` on the same day, `CONFIRMATION_REQUIRED` on a later day) and the rest is imported. This relies on MRN and medication being unchanged: if you edit those in a row that was already imported, it counts as a new order. Enter the removed order by hand once its cause is repaired.
+
+`restart` also starts a `NOT_STARTED` or `INTERRUPTED` import. It answers `404 IMPORT_NOT_FOUND`, or `409` with `IMPORT_ALREADY_RUNNING` (queued or running), `IMPORT_ALREADY_COMPLETED`, `IMPORT_FILE_EXPIRED` (upload the file again) or `IMPORT_NOT_RESTARTABLE`.
+
+#### The uploaded file, identity and privacy
+
+- The file is patient data. It is stored in PostgreSQL (`order_imports.file_content`), not on disk, and the upload is not written to a temporary file. The file name is not stored.
+- It is deleted when the job completes. For every other import that is not queued or running, it is deleted 24 hours after the upload (`careplan.import.file-retention`) by a clean-up that runs at start-up and every 10 minutes, so only while the application runs. This clears the column; it does not scrub database pages or backups.
+- Job parameters hold the import id only. Names, MRNs and file contents do not go into the `BATCH_*` tables, the import results, the audit events or the log.
+- A run happens in the name of the pharmacist who uploaded or restarted it (`created_by_subject` of the orders and the `ORDER_CREATED` audit events). Upload and restart are audited as `ORDER_IMPORT_SUBMITTED` and `ORDER_IMPORT_RESTARTED`. A role withdrawn during a run is not noticed until the next request.
+- Imports run one at a time. This assumes **one application instance**: another instance would not know that an import is running.
+- In Redis queue mode the known loss of a task when the worker dies applies to imported orders too (see [Care plan queue](#care-plan-queue-redis-and-kafka)).
 
 ### Reports & Export
 
@@ -849,10 +911,11 @@ backend/src/main/java/com/page24/backend
 ├── validation/      # Shared validators (NPI, MRN, ICD-10)
 ├── aws/lambda/      # AWS Lambda / SQS practice code
 ├── security/        # Spring Security config, Keycloak role mapping, audit trail
-├── batch/           # Spring Batch setup only; no jobs defined yet
+├── batch/           # Spring Batch: the bulk order import job, its restart and file clean-up
 └── config/          # Web, Redis, Kafka and async configuration
 
-backend/src/main/resources/db/migration/   # Flyway migrations (V4 outbox, V5 claim columns, V6 care plan versions)
+backend/src/main/resources/db/migration/   # Flyway migrations (V2 Spring Batch, V4 outbox, V5 claim columns,
+                                           # V6 care plan versions, V10 order imports)
 
 frontend/src
 ├── components/      # Form, modal, and UI components

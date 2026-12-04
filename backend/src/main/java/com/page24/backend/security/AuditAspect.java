@@ -30,6 +30,8 @@ public class AuditAspect {
         event.setOccurredAt(Instant.now());
         if (result instanceof OrderResponse order) {
             event.setTargetId(order.getId());
+        } else if (result instanceof AuditTarget target) {
+            event.setTargetId(target.auditTargetId());
         } else if (point.getArgs().length > 0 && point.getArgs()[0] instanceof Long id) {
             event.setTargetId(id);
         }
