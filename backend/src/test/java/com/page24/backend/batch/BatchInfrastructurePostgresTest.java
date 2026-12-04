@@ -56,7 +56,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * (initialize-schema=never, job.enabled=false); only the datasource comes from the container.
  *
  * The context is deliberately slim (no web, security, Redis or LLM beans). It only contains a trivial
- * test-only job; the real import job is added in later steps. Skipped when Docker is unavailable.
+ * test-only job; the import job is tested in OrderImportPostgresTest. Skipped when Docker is unavailable.
  */
 @SpringBootTest(
         classes = BatchInfrastructurePostgresTest.TestApplication.class,

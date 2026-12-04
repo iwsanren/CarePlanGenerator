@@ -63,6 +63,9 @@ class LambdaBatchExclusionTest {
         assertThat(context.getBeanNamesForType(JobRepository.class)).isEmpty();
         assertThat(context.getBeanNamesForType(JobOperator.class)).isEmpty();
         assertThat(context.getBeanNamesForType(com.page24.backend.batch.BatchConfig.class)).isEmpty();
+        // nor the bulk import: neither its service nor its endpoint
+        assertThat(context.getBeanNamesForType(com.page24.backend.batch.OrderImportService.class)).isEmpty();
+        assertThat(context.getBeanNamesForType(com.page24.backend.controller.OrderImportController.class)).isEmpty();
         // the Lambda-specific wiring is still there
         assertThat(context.getBeanNamesForType(SqsCarePlanQueue.class)).isNotEmpty();
     }

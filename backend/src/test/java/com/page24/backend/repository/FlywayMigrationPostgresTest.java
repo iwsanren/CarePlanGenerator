@@ -66,11 +66,12 @@ class FlywayMigrationPostgresTest {
         // When
         MigrateResult result = flyway().migrate();
 
-        // Then: V1 to V9 ran and all are recorded as successful
+        // Then: V1 to V10 ran and all are recorded as successful
         assertThat(result.success).isTrue();
-        assertThat(result.migrationsExecuted).isEqualTo(9);
+        assertThat(result.migrationsExecuted).isEqualTo(10);
         assertThat(query("SELECT version || ':' || success FROM flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank"))
-                .containsExactly("1:true", "2:true", "3:true", "4:true", "5:true", "6:true", "7:true", "8:true", "9:true");
+                .containsExactly("1:true", "2:true", "3:true", "4:true", "5:true", "6:true", "7:true", "8:true", "9:true",
+                        "10:true");
 
         // audit_events has the expected columns, types and nullability
         assertThat(query("""
@@ -113,9 +114,9 @@ class FlywayMigrationPostgresTest {
         // pre-existing rows get the column default
         assertThat(query("SELECT created_by_subject || '/' || updated_by_subject FROM orders"))
                 .containsExactly("legacy/legacy", "legacy/legacy");
-        // history: the baseline marker (0) for the adopted schema, then V1 to V9 applied on top of it
+        // history: the baseline marker (0) for the adopted schema, then V1 to V10 applied on top of it
         assertThat(query("SELECT version FROM flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank"))
-                .containsExactly("0", "1", "2", "3", "4", "5", "6", "7", "8", "9");
+                .containsExactly("0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
         assertThat(batchTables()).containsExactlyElementsOf(EXPECTED_BATCH_TABLES);
     }
 
@@ -168,10 +169,10 @@ class FlywayMigrationPostgresTest {
         execute("CREATE TABLE care_plans (id BIGSERIAL PRIMARY KEY, status VARCHAR(255) NOT NULL, attempt_count INTEGER)",
                 "INSERT INTO care_plans (status, attempt_count) VALUES ('COMPLETED', 3)");
 
-        // When / Then: IF NOT EXISTS keeps the existing column and its data, and adds the missing two (V3, then V4 to V9)
+        // When / Then: IF NOT EXISTS keeps the existing column and its data, and adds the missing two (V3, then V4 to V10)
         MigrateResult result = flyway().migrate();
         assertThat(result.success).isTrue();
-        assertThat(result.migrationsExecuted).isEqualTo(7);
+        assertThat(result.migrationsExecuted).isEqualTo(8);
         assertThat(timingColumns("care_plans")).containsExactlyElementsOf(TIMING_COLUMNS);
         assertThat(query("SELECT attempt_count::text FROM care_plans")).containsExactly("3");
     }
@@ -203,9 +204,9 @@ class FlywayMigrationPostgresTest {
         // When
         MigrateResult result = flyway().migrate();
 
-        // Then: V2 to V9 ran (V3 is a no-op here: there is no care_plans table), V1 data is untouched
+        // Then: V2 to V10 ran (V3 is a no-op here: there is no care_plans table), V1 data is untouched
         assertThat(result.success).isTrue();
-        assertThat(result.migrationsExecuted).isEqualTo(8);
+        assertThat(result.migrationsExecuted).isEqualTo(9);
         assertThat(batchTables()).containsExactlyElementsOf(EXPECTED_BATCH_TABLES);
         assertThat(query("SELECT actor_subject FROM audit_events")).containsExactly("user-1");
     }
@@ -301,9 +302,9 @@ class FlywayMigrationPostgresTest {
         // When
         MigrateResult result = flyway().migrate();
 
-        // Then: V4 to V9 ran, the outbox is there and empty (nothing is back-filled), existing rows keep their data
+        // Then: V4 to V10 ran, the outbox is there and empty (nothing is back-filled), existing rows keep their data
         assertThat(result.success).isTrue();
-        assertThat(result.migrationsExecuted).isEqualTo(6);
+        assertThat(result.migrationsExecuted).isEqualTo(7);
         assertThat(query("SELECT count(*)::text FROM outbox_event")).containsExactly("0");
         assertThat(query("SELECT status FROM care_plans ORDER BY id")).containsExactly("PENDING", "COMPLETED");
         assertThat(query("SELECT actor_subject FROM audit_events")).containsExactly("user-1");
@@ -357,7 +358,7 @@ class FlywayMigrationPostgresTest {
         execute("INSERT INTO care_plan_versions (care_plan_id, version_no, source, content, created_by_subject) "
                 + "VALUES (1, 1, 'GENERATED', 'old text', 'system')");
 
-        MigrateResult result = flyway().migrate();
+        MigrateResult result = flyway(configure -> configure.target("9")).migrate();
 
         assertThat(result.success).isTrue();
         assertThat(result.migrationsExecuted).isEqualTo(1);
@@ -387,7 +388,7 @@ class FlywayMigrationPostgresTest {
                 + "AND indexname = 'ix_care_plan_version_reviews_version'"))
                 .containsExactly("ix_care_plan_version_reviews_version");
         // running it again changes nothing
-        assertThat(flyway().migrate().migrationsExecuted).isZero();
+        assertThat(flyway(configure -> configure.target("9")).migrate().migrationsExecuted).isZero();
     }
 
     @Test
@@ -400,7 +401,7 @@ class FlywayMigrationPostgresTest {
         MigrateResult result = flyway().migrate();
 
         assertThat(result.success).isTrue();
-        assertThat(result.migrationsExecuted).isEqualTo(5);
+        assertThat(result.migrationsExecuted).isEqualTo(6);
         assertThat(query("""
                 SELECT column_name || ' ' || data_type || ' ' || is_nullable || ' ' || coalesce(column_default, 'null')
                 FROM information_schema.columns
@@ -527,6 +528,35 @@ class FlywayMigrationPostgresTest {
 
         assertThat(query("SELECT version_no || '|' || source || '|' || created_by_subject FROM care_plan_versions"))
                 .containsExactly("1|GENERATED|system");
+    }
+
+    @Test
+    @DisplayName("V10 on a database with data adds the two import tables, empty; a row can have only one result")
+    void v10AddsTheImportTablesToADatabaseWithData() throws SQLException {
+        flyway(configure -> configure.target("9")).migrate();
+        execute("INSERT INTO audit_events (actor_subject, action, occurred_at) VALUES ('user-1', 'LOGIN', now())");
+
+        MigrateResult result = flyway().migrate();
+
+        assertThat(result.success).isTrue();
+        assertThat(result.migrationsExecuted).isEqualTo(1);
+        assertThat(query("SELECT actor_subject FROM audit_events")).containsExactly("user-1");
+        assertThat(query("SELECT (SELECT count(*) FROM order_imports) + (SELECT count(*) FROM order_import_rows)"))
+                .containsExactly("0");
+        execute("INSERT INTO order_imports (submitted_by_subject, run_by_subject, created_at, total_rows) "
+                + "VALUES ('p', 'p', now(), 1)");
+        String insert = "INSERT INTO order_import_rows (import_id, line_number, outcome, created_at) "
+                + "VALUES (%d, %d, '%s', now())";
+        execute(insert.formatted(1, 2, "CREATED"));
+        assertThatThrownBy(() -> execute(insert.formatted(1, 2, "FAILED")))
+                .isInstanceOf(SQLException.class)
+                .hasMessageContaining("uk_order_import_rows_line");
+        assertThatThrownBy(() -> execute(insert.formatted(1, 3, "SKIPPED")))
+                .isInstanceOf(SQLException.class)
+                .hasMessageContaining("ck_order_import_rows_outcome");
+        assertThatThrownBy(() -> execute(insert.formatted(99, 2, "CREATED")))
+                .isInstanceOf(SQLException.class)
+                .hasMessageContaining("fk_order_import_rows_import");
     }
 
     private Flyway flyway() {

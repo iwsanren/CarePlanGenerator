@@ -4,7 +4,8 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 
 /**
- * Anchor for the Spring Batch jobs of the local application (bulk order import, added in later steps).
+ * Anchor for the Spring Batch jobs of the local application. The one job is the bulk order import
+ * (OrderImportJobConfig).
  *
  * The infrastructure itself comes from Spring Boot's auto-configuration, so this class deliberately
  * does NOT use {@code @EnableBatchProcessing} (that would make Boot back off and ignore the

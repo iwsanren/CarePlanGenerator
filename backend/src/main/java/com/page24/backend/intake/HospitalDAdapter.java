@@ -34,6 +34,11 @@ public class HospitalDAdapter implements BaseIntakeAdapter<HospitalDAdapter.Hosp
         return "hospital-d";
     }
 
+    /** The column names of the format, in the order assumed when a payload has no header row. */
+    public static List<String> columns() {
+        return List.of(DEFAULT_HEADERS);
+    }
+
     @Override
     public HospitalDPayload parse(String rawPayload) throws IntakeParseException {
         List<String> nonEmptyLines = rawPayload == null
@@ -70,7 +75,11 @@ public class HospitalDAdapter implements BaseIntakeAdapter<HospitalDAdapter.Hosp
             String value = i < values.size() ? unquote(values.get(i).trim()) : "";
             map.put(header, value);
         }
+        return fromColumns(map);
+    }
 
+    /** Builds the payload from values already split by column name; a missing column is left empty. */
+    public HospitalDPayload fromColumns(Map<String, String> map) {
         HospitalDPayload payload = new HospitalDPayload();
         payload.setPtId(map.get("pt_id"));
         payload.setPtGiven(map.get("pt_given"));
