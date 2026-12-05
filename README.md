@@ -340,7 +340,7 @@ GET /api/v1/orders/{id}/careplan/allergies
 
 Every successful generation and every upload adds a version: number (1, 2, 3, … per care plan), `source` (`GENERATED` or `UPLOADED`), `createdAt`, `createdBy` (the uploader's account id, or `system` for generated content) and the content. The version is written in the same transaction as the content; a failed generation, or a Kafka result whose claim is no longer current, adds none. Regenerating clears the current content and keeps the earlier versions. Assistants and pharmacists can read them, as they can read the care plan. Versions are deleted together with their care plan (when a patient is deleted).
 
-When an existing database is upgraded, the content each care plan holds at that moment becomes version 1; earlier contents were overwritten and cannot be recovered. Comparing two versions is not implemented yet.
+When an existing database is upgraded, the content each care plan holds at that moment becomes version 1; earlier contents were overwritten and cannot be recovered.
 
 #### Rule checks on a version
 
