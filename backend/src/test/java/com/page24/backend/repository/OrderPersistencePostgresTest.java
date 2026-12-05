@@ -3,6 +3,7 @@ package com.page24.backend.repository;
 import com.page24.backend.entity.Order;
 import com.page24.backend.entity.Patient;
 import com.page24.backend.entity.Provider;
+import com.page24.backend.testsupport.SpringContainerTest;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -14,7 +15,6 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.time.LocalDate;
@@ -33,7 +33,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 @DataJpaTest(properties = "spring.test.database.replace=none") // do not swap our PostgreSQL for an embedded DB
 @ActiveProfiles("test")
-@Testcontainers(disabledWithoutDocker = true)
+@SpringContainerTest
 class OrderPersistencePostgresTest {
 
     @Container

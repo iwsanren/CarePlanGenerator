@@ -14,6 +14,7 @@ import com.page24.backend.service.CarePlanWorker;
 import com.page24.backend.service.KafkaCarePlanQueue;
 import com.page24.backend.service.OrderService;
 import com.page24.backend.service.QueueService;
+import com.page24.backend.testsupport.SpringContainerTest;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.admin.TopicDescription;
@@ -26,12 +27,10 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.core.ProducerFactory;
 import org.springframework.security.test.context.support.WithMockUser;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
@@ -49,7 +48,7 @@ import static org.awaitility.Awaitility.await;
  * started eagerly as in production, so a missing bean would fail the start. Needs Docker; skipped without it (CI
  * fails if a *PostgresTest is skipped).
  */
-@Testcontainers(disabledWithoutDocker = true)
+@SpringContainerTest
 @SpringBootTest(properties = {
         "careplan.queue.type=kafka",
         "spring.main.lazy-initialization=false",
@@ -61,7 +60,6 @@ import static org.awaitility.Awaitility.await;
         "spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.PostgreSQLDialect"
 })
 @ActiveProfiles("test")
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class QueueTypeKafkaStartupPostgresTest {
 
     @Container

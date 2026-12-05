@@ -7,6 +7,7 @@ import com.page24.backend.outbox.KafkaTestReader;
 import com.page24.backend.repository.CarePlanRepository;
 import com.page24.backend.service.QueueTestSupport.CarePlanRow;
 import com.page24.backend.service.QueueTestSupport.Database;
+import com.page24.backend.testsupport.SpringContainerTest;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.admin.OffsetSpec;
@@ -23,13 +24,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.KafkaHeaders;
 import org.springframework.security.test.context.support.WithMockUser;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.json.JsonMapper;
@@ -63,7 +62,7 @@ import static org.mockito.Mockito.verify;
  * scenarios are in {@link CarePlanScenarioPostgresTest}. Needs Docker; skipped without it (CI fails if a
  * *PostgresTest is skipped).
  */
-@Testcontainers(disabledWithoutDocker = true)
+@SpringContainerTest
 @SpringBootTest(properties = {
         "careplan.queue.type=kafka",
         "spring.kafka.listener.concurrency=1",
@@ -76,7 +75,6 @@ import static org.mockito.Mockito.verify;
         "spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.PostgreSQLDialect"
 })
 @ActiveProfiles("test")
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class CarePlanConsumerPostgresTest {
 
     private static final String TOPIC = "careplan.requested";

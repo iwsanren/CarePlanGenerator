@@ -6,6 +6,7 @@ import com.page24.backend.dto.ReviewState;
 import com.page24.backend.exception.BaseAppException;
 import com.page24.backend.repository.CarePlanRepository;
 import com.page24.backend.rules.CarePlanRuleChecker;
+import com.page24.backend.testsupport.SpringContainerTest;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,7 +29,6 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.time.Duration;
@@ -49,7 +49,7 @@ import static org.mockito.Mockito.mock;
  * lets the first one commit. So both orders of every pair are shown, deterministically. Also what the table itself
  * refuses. Needs Docker; skipped without it (CI fails if a *PostgresTest is skipped).
  */
-@Testcontainers(disabledWithoutDocker = true)
+@SpringContainerTest
 @SpringBootTest(classes = CarePlanReviewPostgresTest.TestApplication.class, properties = {
         "spring.jpa.hibernate.ddl-auto=update",
         "spring.jpa.show-sql=false",

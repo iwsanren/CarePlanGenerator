@@ -6,6 +6,7 @@ import com.page24.backend.intake.HospitalDAdapter;
 import com.page24.backend.repository.OrderImportRepository;
 import com.page24.backend.service.DataInitializationService;
 import com.page24.backend.service.QueueService;
+import com.page24.backend.testsupport.SpringContainerTest;
 import jakarta.servlet.MultipartConfigElement;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,7 +30,6 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.nio.charset.StandardCharsets;
@@ -60,7 +60,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * and auditing as shipped. Only the Redis queue is a mock, which is also how a technical failure in the middle of a
  * file is produced. Needs Docker; skipped without it (CI fails if a *PostgresTest is skipped).
  */
-@Testcontainers(disabledWithoutDocker = true)
+@SpringContainerTest
 @SpringBootTest(classes = BackendApplication.class, properties = {
         "spring.jpa.show-sql=false",
         "careplan.worker.enabled=false",

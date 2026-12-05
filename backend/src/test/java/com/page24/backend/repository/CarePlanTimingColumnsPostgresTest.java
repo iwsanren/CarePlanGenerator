@@ -1,5 +1,6 @@
 package com.page24.backend.repository;
 
+import com.page24.backend.testsupport.SpringContainerTest;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,7 +17,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.util.List;
@@ -32,7 +32,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * the one asserted for the migrated legacy table in {@link FlywayMigrationPostgresTest}. Skipped without Docker.
  */
 @SpringBootTest(classes = CarePlanTimingColumnsPostgresTest.TestApplication.class)
-@Testcontainers(disabledWithoutDocker = true)
+@SpringContainerTest
 class CarePlanTimingColumnsPostgresTest {
 
     @Container

@@ -1,16 +1,15 @@
 package com.page24.backend.config;
 
 import com.page24.backend.service.OrderService;
+import com.page24.backend.testsupport.SpringContainerTest;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -20,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * listens on port 1; the short admin timeouts only keep the test quick. The outbox needs a real PostgreSQL, so this
  * needs Docker; skipped without it (CI fails if a *PostgresTest is skipped).
  */
-@Testcontainers(disabledWithoutDocker = true)
+@SpringContainerTest
 @SpringBootTest(properties = {
         "careplan.queue.type=kafka",
         "spring.kafka.bootstrap-servers=localhost:1",
@@ -34,7 +33,6 @@ import static org.assertj.core.api.Assertions.assertThat;
         "spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.PostgreSQLDialect"
 })
 @ActiveProfiles("test")
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class QueueTypeKafkaBrokerDownPostgresTest {
 
     @Container

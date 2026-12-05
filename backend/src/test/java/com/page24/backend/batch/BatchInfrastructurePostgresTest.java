@@ -1,6 +1,7 @@
 package com.page24.backend.batch;
 
 import com.page24.backend.config.AsyncConfig;
+import com.page24.backend.testsupport.SpringContainerTest;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -40,7 +41,6 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.util.List;
@@ -64,7 +64,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
                 "spring.jpa.show-sql=false",
                 "logging.level.org.hibernate.SQL=INFO"
         })
-@Testcontainers(disabledWithoutDocker = true)
+@SpringContainerTest
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class BatchInfrastructurePostgresTest {
 

@@ -1,6 +1,7 @@
 package com.page24.backend.outbox;
 
 import com.page24.backend.config.KafkaProducerConfig;
+import com.page24.backend.testsupport.SpringContainerTest;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.admin.NewTopic;
@@ -23,12 +24,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.core.ProducerFactory;
 import org.springframework.kafka.support.SendResult;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
@@ -50,9 +49,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * producer settings of application.properties. There is no scheduling and no wake-up here: each test calls
  * {@code drain()} itself. Needs Docker; skipped without it (CI fails if a *PostgresTest is skipped).
  */
-@Testcontainers(disabledWithoutDocker = true)
+@SpringContainerTest
 @SpringBootTest(classes = OutboxRelayPostgresTest.TestApplication.class, properties = "careplan.queue.type=kafka")
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class OutboxRelayPostgresTest {
 
     private static final int BATCH = 3;

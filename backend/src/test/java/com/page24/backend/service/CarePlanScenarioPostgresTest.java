@@ -13,6 +13,7 @@ import com.page24.backend.outbox.OutboxRepository;
 import com.page24.backend.repository.CarePlanRepository;
 import com.page24.backend.service.QueueTestSupport.CarePlanRow;
 import com.page24.backend.service.QueueTestSupport.Database;
+import com.page24.backend.testsupport.SpringContainerTest;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.admin.OffsetSpec;
@@ -38,7 +39,6 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.event.ConsumerStoppedEvent;
 import org.springframework.kafka.listener.MessageListenerContainer;
 import org.springframework.security.test.context.support.WithMockUser;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -46,7 +46,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.json.JsonMapper;
@@ -92,7 +91,7 @@ import static org.mockito.Mockito.verify;
  * The topics and the consumer group have names of their own. One consumer thread keeps the order of events
  * predictable. Needs Docker; skipped without it (CI fails if a *PostgresTest is skipped).
  */
-@Testcontainers(disabledWithoutDocker = true)
+@SpringContainerTest
 @SpringBootTest(properties = {
         "careplan.queue.type=kafka",
         "spring.kafka.listener.concurrency=1",
@@ -106,7 +105,6 @@ import static org.mockito.Mockito.verify;
         "spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.PostgreSQLDialect"
 })
 @ActiveProfiles("test")
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class CarePlanScenarioPostgresTest {
 
     private static final String SUFFIX = UUID.randomUUID().toString().substring(0, 8);

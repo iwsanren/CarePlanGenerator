@@ -5,6 +5,7 @@ import com.page24.backend.dto.OrderMapper;
 import com.page24.backend.dto.OrderResponse;
 import com.page24.backend.dto.Warning;
 import com.page24.backend.rules.CarePlanRuleChecker;
+import com.page24.backend.testsupport.SpringContainerTest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -27,7 +28,6 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.time.Duration;
@@ -44,7 +44,7 @@ import static org.mockito.Mockito.mock;
  * waits for the first, then changes nothing; what it entered must end up on its order instead of being lost. Needs
  * Docker; skipped without it (CI fails if a *PostgresTest is skipped).
  */
-@Testcontainers(disabledWithoutDocker = true)
+@SpringContainerTest
 @SpringBootTest(classes = OrderAllergyPostgresTest.TestApplication.class,
         properties = "spring.jpa.hibernate.ddl-auto=update")
 class OrderAllergyPostgresTest {

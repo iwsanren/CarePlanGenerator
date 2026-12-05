@@ -6,6 +6,7 @@ import com.page24.backend.entity.Patient;
 import com.page24.backend.entity.Provider;
 import com.page24.backend.service.OrderListParams;
 import com.page24.backend.service.OrderListQueryParser;
+import com.page24.backend.testsupport.SpringContainerTest;
 import jakarta.persistence.EntityManagerFactory;
 import org.hibernate.SessionFactory;
 import org.hibernate.stat.Statistics;
@@ -26,7 +27,6 @@ import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.time.LocalDate;
@@ -66,7 +66,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @SpringBootTest(classes = OrderSearchPostgresTest.TestApplication.class, properties =
         "spring.jpa.properties.hibernate.generate_statistics=true")
-@Testcontainers(disabledWithoutDocker = true)
+@SpringContainerTest
 class OrderSearchPostgresTest {
 
     @Container

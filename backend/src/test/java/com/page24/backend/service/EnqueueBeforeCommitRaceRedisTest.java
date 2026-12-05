@@ -9,6 +9,7 @@ import com.page24.backend.service.QueueTestSupport.Database;
 import com.page24.backend.service.QueueTestSupport.RedisCli;
 import com.page24.backend.service.QueueTestSupport.RetryFailureRecorder;
 import com.page24.backend.rules.CarePlanRuleChecker;
+import com.page24.backend.testsupport.SpringContainerTest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -35,7 +36,6 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
@@ -90,14 +90,14 @@ import static org.awaitility.Awaitility.await;
  * Needs Docker (PostgreSQL and Redis containers); skipped without it.
  */
 @SpringBootTest(classes = EnqueueBeforeCommitRaceRedisTest.TestApplication.class, properties = {
-        // "create", not "create-drop": at JVM exit the containers are already gone and a drop would hang for 30 s
+        // "create" is enough: the database is thrown away with its container, so nothing needs to be dropped
         "spring.jpa.hibernate.ddl-auto=create",
         "spring.jpa.show-sql=false",
         "logging.level.org.hibernate.SQL=WARN",
         "llm.mock.enabled=true",
         "llm.provider=local"
 })
-@Testcontainers(disabledWithoutDocker = true)
+@SpringContainerTest
 class EnqueueBeforeCommitRaceRedisTest {
 
     private static final Duration WAIT = Duration.ofSeconds(30);

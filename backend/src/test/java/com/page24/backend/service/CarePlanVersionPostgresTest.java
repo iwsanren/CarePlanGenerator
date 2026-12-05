@@ -6,6 +6,7 @@ import com.page24.backend.entity.CarePlanVersion;
 import com.page24.backend.outbox.OutboxRepository;
 import com.page24.backend.repository.CarePlanRepository;
 import com.page24.backend.rules.CarePlanRuleChecker;
+import com.page24.backend.testsupport.SpringContainerTest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -30,7 +31,6 @@ import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.time.Duration;
@@ -58,7 +58,7 @@ import static org.mockito.Mockito.when;
  * depend on transactions and row locks, which a mock cannot show. Needs Docker; skipped without it (CI fails if a
  * *PostgresTest is skipped).
  */
-@Testcontainers(disabledWithoutDocker = true)
+@SpringContainerTest
 @SpringBootTest(classes = CarePlanVersionPostgresTest.TestApplication.class, properties = {
         "careplan.queue.type=kafka",
         "spring.jpa.hibernate.ddl-auto=update",

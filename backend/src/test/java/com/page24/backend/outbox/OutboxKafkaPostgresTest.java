@@ -9,6 +9,7 @@ import com.page24.backend.dto.OrderResponse;
 import com.page24.backend.entity.CarePlan;
 import com.page24.backend.repository.CarePlanRepository;
 import com.page24.backend.service.OrderService;
+import com.page24.backend.testsupport.SpringContainerTest;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -17,14 +18,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.test.context.support.WithMockUser;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
@@ -47,8 +46,7 @@ import static org.awaitility.Awaitility.await;
  * and a real Kafka: what an order leaves in the outbox and on the topic, including while Kafka is down. Needs Docker;
  * skipped without it (CI fails if a *PostgresTest is skipped).
  */
-// @Testcontainers first, so that the application context is closed before the containers are stopped
-@Testcontainers(disabledWithoutDocker = true)
+@SpringContainerTest
 @SpringBootTest(properties = {
         "careplan.queue.type=kafka",
         "spring.main.lazy-initialization=false",
@@ -59,7 +57,6 @@ import static org.awaitility.Awaitility.await;
         "spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.PostgreSQLDialect"
 })
 @ActiveProfiles("test")
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class OutboxKafkaPostgresTest {
 
     private static final String TOPIC = "careplan.requested";
@@ -167,7 +164,14 @@ class OutboxKafkaPostgresTest {
         List<ILoggingEvent> visible = logs.list.stream()
                 .filter(event -> event.getLevel().isGreaterOrEqual(Level.INFO))
                 .toList();
-        assertThat(visible).allSatisfy(event -> assertThat(event.getThrowableProxy()).isNull());
+        // Stack traces are looked for in what the application (all of it, the consumer and the sweeper included) and
+        // the Kafka libraries log. The appender sits on the root logger, so it also receives whatever else this JVM
+        // logs during the outage, such as a connection pool that lost its database; that says nothing about how a
+        // Kafka outage is logged. Loggers outside these three prefixes are therefore not checked.
+        assertThat(visible).filteredOn(event -> event.getLoggerName().startsWith("com.page24.backend")
+                        || event.getLoggerName().startsWith("org.apache.kafka")
+                        || event.getLoggerName().startsWith("org.springframework.kafka"))
+                .allSatisfy(event -> assertThat(event.getThrowableProxy()).isNull());
         assertThat(visible).filteredOn(event -> event.getLevel().isGreaterOrEqual(Level.WARN)
                         && event.getLoggerName().startsWith("com.page24.backend.outbox"))
                 .hasSizeLessThanOrEqualTo(1);

@@ -7,6 +7,7 @@ import com.page24.backend.outbox.OutboxRepository;
 import com.page24.backend.repository.CarePlanRepository;
 import com.page24.backend.service.CarePlanClaimRepository.ClaimState;
 import com.page24.backend.rules.CarePlanRuleChecker;
+import com.page24.backend.testsupport.SpringContainerTest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -29,7 +30,6 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -53,7 +53,7 @@ import static org.mockito.Mockito.mock;
  * entity. The conditions live in SQL, so a mock could not test them. Needs Docker; skipped without it (CI fails if a
  * *PostgresTest is skipped).
  */
-@Testcontainers(disabledWithoutDocker = true)
+@SpringContainerTest
 @SpringBootTest(classes = CarePlanClaimPostgresTest.TestApplication.class, properties = {
         "careplan.queue.type=kafka",
         "spring.jpa.hibernate.ddl-auto=update",

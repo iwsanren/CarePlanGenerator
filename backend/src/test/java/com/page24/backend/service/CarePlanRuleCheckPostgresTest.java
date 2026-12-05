@@ -12,6 +12,7 @@ import com.page24.backend.rules.FindingKind;
 import com.page24.backend.rules.RuleCheckJson;
 import com.page24.backend.rules.RuleCheckResult;
 import com.page24.backend.rules.RuleStatus;
+import com.page24.backend.testsupport.SpringContainerTest;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -38,7 +39,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.time.Duration;
@@ -62,7 +62,7 @@ import static org.mockito.Mockito.when;
  * without it (CI fails if a *PostgresTest is skipped).
  */
 @ExtendWith(OutputCaptureExtension.class)
-@Testcontainers(disabledWithoutDocker = true)
+@SpringContainerTest
 @SpringBootTest(classes = CarePlanRuleCheckPostgresTest.TestApplication.class, properties = {
         "careplan.queue.type=kafka",
         "spring.jpa.hibernate.ddl-auto=update",

@@ -10,6 +10,7 @@ import com.page24.backend.repository.CarePlanRepository;
 import com.page24.backend.repository.OrderRepository;
 import com.page24.backend.repository.PatientRepository;
 import com.page24.backend.repository.ProviderRepository;
+import com.page24.backend.testsupport.SpringContainerTest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -29,7 +30,6 @@ import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.time.Clock;
@@ -65,7 +65,7 @@ import static org.assertj.core.api.Assertions.within;
  * </pre>
  */
 @SpringBootTest(classes = DashboardServicePostgresTest.TestApplication.class)
-@Testcontainers(disabledWithoutDocker = true)
+@SpringContainerTest
 class DashboardServicePostgresTest {
 
     @Container
