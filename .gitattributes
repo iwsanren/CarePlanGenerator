@@ -1,0 +1,6 @@
+# Files that Linux containers read or run. Always LF, whatever core.autocrlf says on this Windows machine:
+# a CRLF in a shell script ("bash\r: No such file") or in the plugin list breaks the Jenkins image and the CI checks.
+*.sh text eol=lf
+Jenkinsfile text eol=lf
+jenkins/** text eol=lf
+ci/** text eol=lf

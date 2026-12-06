@@ -640,6 +640,159 @@ docker build ./backend && docker build ./frontend
 
 Renaming a job's `name:` in `ci.yml` or adding `paths:` filters to the workflow breaks these required checks (they stay "Expected" forever), so change the rule together with the workflow. Branch protection needs a public repository or a paid plan.
 
+## Jenkins (local)
+
+The `Jenkinsfile` runs the same checks as `.github/workflows/ci.yml` on a Jenkins that lives on your own computer. GitHub Actions stays the required check for pull requests; Jenkins is the self-hosted counterpart (and the place where a deployment stage can be added later). Everything under `jenkins/` is generic: it knows nothing about this project, so another project only needs its own `Jenkinsfile`.
+
+| File | What it is |
+|---|---|
+| `jenkins/Dockerfile` | Jenkins LTS (Java 21) plus JDK 17, Node 22, the `docker` CLI and buildx, copied from official images |
+| `jenkins/plugins.txt` | The plugins, every one pinned to an exact version |
+| `jenkins/docker-compose.yml` | Runs it: UI on `127.0.0.1:8090`, data in the `jenkins_home` volume, Docker socket mounted |
+| `Jenkinsfile` | The pipeline (stages below) |
+| `ci/check-java-version.sh`, `ci/check-testcontainers-ran.sh` | The two checks that GitHub Actions and the Jenkinsfile share; both call them with `bash` |
+| `.gitattributes` | Forces LF in these files; with `core.autocrlf=true` on Windows a CRLF would break them inside Linux containers |
+
+### Start it
+
+From the repository root:
+
+```bash
+docker compose -f jenkins/docker-compose.yml up -d --build
+```
+
+Open <http://localhost:8090> (change the port with `JENKINS_PORT`). Nothing in the repository holds a password or a token; the first account is created in the browser.
+
+First start:
+
+1. Read the one-time unlock password **in your own terminal** and paste it into the browser only (never into a chat, an issue or a screenshot): `docker exec jenkins cat /var/jenkins_home/secrets/initialAdminPassword`
+2. Choose *Select plugins to install* and untick everything: the image already contains what the pipeline needs. The suggested set would only add more plugins from the internet and may move pinned versions.
+3. Create your admin account and keep the Jenkins URL `http://localhost:8090/`.
+
+Stop it with `docker compose -f jenkins/docker-compose.yml stop`. `down` removes the container but keeps the `jenkins_home` volume; `down -v` deletes the volume too (your account, credentials and build history).
+
+### Security: the Docker socket is a master key
+
+The compose file mounts `/var/run/docker.sock`, so Testcontainers and `docker build` inside Jenkins use the Docker engine of this computer. Whoever can run a build in this Jenkins therefore controls that engine: every container and volume on it (including other projects' databases), privileged containers, and bind mounts of your drives. Consequences:
+
+- The UI is published on `127.0.0.1` only, and the setup wizard (no anonymous access) stays on. Do not expose port 8090 to the network or through a tunnel.
+- **This repository is public. Never let Jenkins build pull requests from forks.** A stranger's pull request would run their code with the power above. The branch source below discovers branches and pull requests from this repository only.
+- Do not build repositories you do not trust. Stop Jenkins when you are not using it.
+- Never run `docker system prune` to free space: the same engine holds your other projects. The pipeline removes only the two image tags it created.
+
+### Connect it to GitHub
+
+Jenkins on a laptop cannot receive GitHub webhooks, so it **polls**: a multibranch pipeline asks GitHub for branches and pull requests every few minutes and builds the ones that changed.
+
+**1. Create a token (you do this, in GitHub; the token never goes into this repository or any chat).** Settings, Developer settings, Personal access tokens, *Fine-grained tokens*, Generate new token:
+
+- Repository access: *Only select repositories*, this repository.
+- Repository permissions: **Contents: Read-only**, **Pull requests: Read-only**, **Metadata: Read-only** (selected automatically). Nothing else.
+- Set an expiry (for example 90 days) and revoke the token when you stop using Jenkins.
+- Optional: *Commit statuses: Read and write* lets Jenkins show its result on a pull request. Do not make that status a required check: Jenkins is offline whenever the computer is.
+
+If a scan fails with `403 Resource not accessible by personal access token`, the log names what is missing; add only that permission.
+
+**2. Store it in Jenkins.** Manage Jenkins, Credentials, System, Global credentials, Add Credentials: kind *Username with password*, username = your GitHub user name, password = the token, **ID = `github-repo-read`**.
+
+Credential IDs follow one pattern, `<service>-<purpose>` in lower case, and pipelines refer to a secret only by its ID:
+
+| ID | Holds | Used by |
+|---|---|---|
+| `github-repo-read` | GitHub user name + fine-grained token with the read permissions above | the multibranch branch source below |
+
+(Later credentials follow the same pattern, for example `aws-deploy`.) Jenkins stores the token encrypted in `jenkins_home` and masks credentials in build logs; the `Jenkinsfile` never prints one.
+
+**3. Create the pipeline.** New Item, *Multibranch Pipeline*, then (labels vary slightly between plugin versions):
+
+- Branch Sources, Add source, *GitHub*: Credentials `github-repo-read`, Repository HTTPS URL of this repository.
+- Behaviours: *Discover branches* (all branches) and *Discover pull requests from origin* (merge with the target branch, which is what GitHub Actions builds). **Remove *Discover pull requests from forks* if it is listed.**
+- Build Configuration: by Jenkinsfile, script path `Jenkinsfile`.
+- Scan Multibranch Pipeline Triggers: *Periodically if not otherwise run*, interval 2 minutes. *Scan Now* starts a scan at once.
+
+Branches without a `Jenkinsfile` are ignored, so old branches are not built.
+
+**Why polling and not a tunnel.** A tunnel (ngrok, Cloudflare Tunnel, smee.io) gives instant builds, but it puts a Jenkins that controls your Docker engine on a public address (or sends GitHub payloads through a third party), needs a webhook secret, and the free tunnel URLs change. Polling needs only outbound requests, costs at most one scan interval of delay, and after a restart it simply builds the latest commit of every branch that changed meanwhile (intermediate commits are not built).
+
+### What a build runs
+
+Four groups, in this order, named like the GitHub checks. Each is wrapped in `catchError`: a failing group turns the build red but the next group still runs, like the four independent jobs in Actions.
+
+| Stage | Steps |
+|---|---|
+| Checkout | clean workspace, `checkout scm` |
+| Backend verify | JDK 17 matches `pom.xml`, Docker reachable, `./mvnw -B -ntp verify` (tests, JaCoCo thresholds, Checkstyle, SpotBugs), no `*PostgresTest` skipped |
+| Frontend lint, test, build | `npm ci`, `npm run lint`, `npm run test:coverage` (thresholds from `vitest.config.ts`), `npm run build` |
+| Docker build (backend), Docker build (frontend) | `docker build --pull`, nothing is pushed; the two tags are removed at the end |
+| Deploy | only with the `DEPLOY` parameter ticked (default off, and only if everything above passed). It is not implemented yet and fails with a clear message instead of pretending |
+
+Archived on every build: the JUnit results (backend and frontend), the JaCoCo report (`backend/target/site/jacoco/index.html`), the frontend coverage (`frontend/coverage/`) and `timings.txt` (seconds per step, also printed at the end of the log). When a build is not green, the surefire reports, `checkstyle-result.xml` and `spotbugsXml.xml` are archived too. The build page shows each stage's duration (Stage View).
+
+Example timings (seconds), one run on one machine, so only an order of magnitude: the GitHub Actions run of commit `0580c52` (jobs in parallel, so the wall time is the longest job) against the first Jenkins build on a Windows 11 PC with an empty cache:
+
+| Stage | GitHub Actions | Jenkins, cold |
+|---|---|---|
+| Backend verify | 436 (Maven alone 410) | 565 |
+| Frontend lint, test, build | 90 | 87 |
+| Docker build (backend) | 67 | 124 |
+| Docker build (frontend) | 67 | 58 |
+| Whole run | 436 (parallel) | 842 (sequential) |
+
+Both runs were green with the same test counts: 1351 backend tests (none skipped) and 935 frontend tests.
+
+Differences from GitHub Actions: the groups run one after the other (Actions runs four jobs in parallel), the build uses the Jenkins image's tools instead of `setup-java` and `setup-node`, and caches (`~/.m2`, `~/.npm`) live in the `jenkins_home` volume, so the first build downloads everything and later ones are faster.
+
+### Testcontainers inside Jenkins
+
+The tests run inside the Jenkins container but start their PostgreSQL, Kafka and Redis containers on the host's Docker engine, next to Jenkins:
+
+- `/var/run/docker.sock` is mounted (see the security note). On Docker Desktop the socket belongs to group `root` (gid 0) inside the container, so the compose file adds `group_add: ["0"]`; without it `docker ps` fails with permission denied. On another setup, set `DOCKER_SOCK_GID` to `stat -c %g /var/run/docker.sock`.
+- `TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal`: inside Jenkins `localhost` is Jenkins itself, while the published ports of the test containers are on the Docker host, which Docker Desktop calls `host.docker.internal`.
+- The tests do not bind-mount local directories into containers, so the usual "path differs inside and outside" problem does not arise.
+- The two tests with a fixed host port (`OutboxKafkaPostgresTest` for Kafka, `CarePlanConsumerPostgresTest` for PostgreSQL; they stop and restart a container and need it back at the same address) work: the port is picked by the test and published on the host. If one ever fails with "port is already allocated", the picked port was in use on the host; re-run the build.
+- Ryuk (Testcontainers' cleanup container) stays enabled, so test containers do not outlive a build.
+- `@Testcontainers(disabledWithoutDocker = true)` would turn a missing Docker into skipped tests and a green build. The pipeline checks `docker info` first and then runs `ci/check-testcontainers-ran.sh` on the surefire reports, the same safeguard as in Actions.
+
+### Resources and what to close first
+
+Measured on a Windows 11 computer with 32 GB RAM and Docker Desktop's default limit (15.4 GiB for its VM), one cold build with an empty cache:
+
+| | Value |
+|---|---|
+| Jenkins container (Jenkins, Maven, surefire, SpotBugs, Vitest), peak | 3.7 to 3.9 GiB in two builds, during the backend `verify`; the container is limited to 8 GB (`JENKINS_MEM_LIMIT`) |
+| Test containers (PostgreSQL, Kafka) on top | a few hundred MiB at a time |
+| Docker Desktop VM (`vmmemWSL`) | grew from 8 GB to 12 GB, mostly file cache |
+| Free memory on Windows | fell to about 30 MB (first build) and 140 MB (second) at the lowest point, when the backend tests start, with a browser and other applications open |
+
+Nothing failed, but there is little headroom. Before a build: **stop the application's compose stack** (`docker compose stop`; its ports do not clash with Jenkins, but its memory and the timing-sensitive tests do matter) and close heavy applications. If Windows still runs short, cap Docker Desktop's VM in `%UserProfile%\.wslconfig` (`[wsl2]`, `memory=10GB`, then `wsl --shutdown`), or lower `FRONTEND_TEST_WORKERS` in the `Jenkinsfile` further (below). Disk: a clean cache needs a few GB for Maven, npm and images.
+
+`FRONTEND_TEST_WORKERS` in the `environment` block of the `Jenkinsfile` is passed to Vitest as `--maxWorkers` and is set to `4`. Without the limit Vitest starts one worker per CPU (22 on the test machine): the Jenkins container then peaked at 3.4 GiB during the frontend tests, with 4 workers at 2.0 GiB, and the step took 24 s instead of 22 s (one run each). It changes only how this pipeline starts Vitest, not the test configuration in the repository; set it to an empty string to get Vitest's default back. It does not lower the peak of the backend phase, which is the higher one.
+
+### Check that a failure turns the pipeline red
+
+Do this on a throwaway branch and open a pull request (this makes GitHub Actions and Jenkins fail the same way):
+
+1. Insert `import java.util.List;` as the second line of `backend/src/main/java/com/page24/backend/validation/Icd10Codes.java` (an unused import, which Checkstyle rejects), commit and push the branch.
+2. Within a scan interval Jenkins builds it: *Backend verify* turns red at the Checkstyle step (about eight minutes in, after the 1351 tests passed), the frontend and Docker stages still run and stay green, and the build is red. GitHub's `Backend verify` check is red as well.
+3. Download `checkstyle-result.xml` from the build's artifacts, or read the console, to see the violation. Then close the pull request and delete the branch.
+
+### Screenshots without secrets
+
+Good pages: the pipeline's *Stage View*, the build page, the *Artifacts* list, the console log (it contains no token; it names the credential only by its ID). Do not capture: the unlock password page, the credential's *Update* form, GitHub's token page right after the token is created (the only time it is shown), or a terminal that ran `docker exec ... initialAdminPassword`. If a token ever appears anywhere, revoke it in GitHub and create a new one.
+
+### Troubleshooting
+
+| Symptom | Likely cause and fix |
+|---|---|
+| `permission denied ... docker.sock` in a build | The jenkins user is not in the socket's group; see `group_add` / `DOCKER_SOCK_GID` above |
+| `Backend verify` fails at "check Docker is available" or `No *PostgresTest reports found` | Docker is not reachable from the build; check the socket mount and `docker exec jenkins docker ps` |
+| Tests cannot connect to a container's port | `TESTCONTAINERS_HOST_OVERRIDE` missing or wrong for your Docker setup |
+| "port is already allocated" in a fixed-port test | The port picked by the test was busy on the host; re-run |
+| Scan fails with 401 or 403 | Token expired, wrong user name in the credential, or a missing read permission (the log says which) |
+| Build is killed or the machine becomes very slow | Too little memory; see "Resources" |
+| UI not reachable | Port 8090 is taken; set `JENKINS_PORT` |
+| Many old images | Remove only what you know is yours (`docker image ls`); never prune globally |
+
 ## Common Commands
 
 ### Stop Services

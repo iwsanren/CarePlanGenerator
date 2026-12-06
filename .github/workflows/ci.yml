@@ -37,14 +37,9 @@ jobs:
           cache: maven
           cache-dependency-path: backend/pom.xml
 
+      # The check itself lives in ci/check-java-version.sh, shared with the Jenkinsfile (called with bash: no executable bit needed).
       - name: Check Java version matches pom.xml
-        run: |
-          pom_java=$(sed -n 's:.*<java.version>\(.*\)</java.version>.*:\1:p' pom.xml | head -n 1)
-          echo "pom.xml java.version = '${pom_java}', CI JAVA_VERSION = '${JAVA_VERSION}'"
-          if [ "${pom_java}" != "${JAVA_VERSION}" ]; then
-            echo "::error::CI builds with Java ${JAVA_VERSION} but backend/pom.xml declares java.version ${pom_java}. Update JAVA_VERSION in ci.yml (and the Dockerfile base images) together with the pom."
-            exit 1
-          fi
+        run: bash "${GITHUB_WORKSPACE}/ci/check-java-version.sh" "${JAVA_VERSION}"
 
       # The *PostgresTest classes use Testcontainers with disabledWithoutDocker = true, which
       # SKIPS them (green build) when Docker is missing. Fail early instead of skipping silently.
@@ -65,26 +60,9 @@ jobs:
         run: ./mvnw -B -ntp verify
 
       # Second line of defence: Docker was there, but did the Testcontainers tests really run?
+      # The check itself lives in ci/check-testcontainers-ran.sh, shared with the Jenkinsfile.
       - name: Check Testcontainers tests were not skipped
-        run: |
-          shopt -s nullglob
-          reports=(target/surefire-reports/TEST-*PostgresTest.xml)
-          if [ "${#reports[@]}" -eq 0 ]; then
-            echo "::error::No *PostgresTest reports found in target/surefire-reports; the Testcontainers tests did not run."
-            exit 1
-          fi
-          failed=0
-          for report in "${reports[@]}"; do
-            suite=$(grep -m 1 '<testsuite ' "${report}")
-            tests=$(echo "${suite}" | grep -o ' tests="[0-9]*"' | grep -o '[0-9]*' || true)
-            skipped=$(echo "${suite}" | grep -o ' skipped="[0-9]*"' | grep -o '[0-9]*' || true)
-            echo "$(basename "${report}"): tests=${tests:-?} skipped=${skipped:-?}"
-            if [ -z "${tests}" ] || [ "${tests}" -eq 0 ] || [ "${skipped:-1}" -ne 0 ]; then
-              echo "::error::${report} ran no tests or skipped some; Testcontainers did not execute as expected."
-              failed=1
-            fi
-          done
-          exit "${failed}"
+        run: bash "${GITHUB_WORKSPACE}/ci/check-testcontainers-ran.sh" target/surefire-reports
 
       - name: Upload JaCoCo report
         if: always()
