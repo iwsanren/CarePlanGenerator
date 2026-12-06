@@ -1,0 +1,44 @@
+# A local Jenkins for this computer only. Start it from the repository root with:
+#   docker compose -f jenkins/docker-compose.yml up -d --build
+# Nothing in this file or in the image holds a password or a token: the first admin account is created in the
+# browser (setup wizard) and credentials are added in the Jenkins UI. See the "Jenkins" section of the README.
+#
+# SECURITY: /var/run/docker.sock is mounted into the container, so whoever can run a build here controls the
+# Docker engine of this computer (every container and volume, privileged containers, bind mounts of your drives).
+# That is why the web UI is published on 127.0.0.1 only and why you must never build pull requests from forks.
+name: jenkins
+
+services:
+  jenkins:
+    build:
+      context: .
+    image: local/jenkins:lts-jdk21
+    container_name: jenkins
+    ports:
+      # Local only. 8080 and 8081 are usually taken by other projects; change it with JENKINS_PORT.
+      - "127.0.0.1:${JENKINS_PORT:-8090}:8080"
+    environment:
+      # Heap of the Jenkins server itself; the builds start their own JVMs.
+      JAVA_OPTS: "-Xmx1g -Dfile.encoding=UTF-8"
+      # Testcontainers runs inside this container but the containers it starts are on the Docker engine, outside.
+      # On Docker Desktop that engine is reached as host.docker.internal (published ports are opened there).
+      TESTCONTAINERS_HOST_OVERRIDE: host.docker.internal
+    volumes:
+      - jenkins_home:/var/jenkins_home
+      - /var/run/docker.sock:/var/run/docker.sock
+    # The socket is owned by group root (gid 0) inside the container on Docker Desktop. If `docker ps` fails for the
+    # jenkins user on another setup, set DOCKER_SOCK_GID to the group id shown by `stat -c %g /var/run/docker.sock`.
+    group_add:
+      - "${DOCKER_SOCK_GID:-0}"
+    # Limits what runs inside this container (Jenkins, Maven, Node). The containers that tests start are outside it.
+    mem_limit: ${JENKINS_MEM_LIMIT:-8g}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost:8080/login"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+
+volumes:
+  jenkins_home:
+    name: jenkins_home
