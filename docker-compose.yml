@@ -27,6 +27,8 @@ services:
       KC_HOSTNAME: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8081}
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-admin}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-local-admin-only}
+      # Redirect, logout and web-origin address of the web client in the realm import (first start only).
+      CAREPLAN_APP_URL: ${CAREPLAN_APP_URL:-http://localhost:3000}
       CAREPLAN_ASSISTANT_PASSWORD: ${CAREPLAN_ASSISTANT_PASSWORD:-AssistantDemo123!}
       CAREPLAN_PHARMACIST_PASSWORD: ${CAREPLAN_PHARMACIST_PASSWORD:-PharmacistDemo123!}
       KC_HEALTH_ENABLED: "true"

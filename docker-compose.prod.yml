@@ -1,0 +1,221 @@
+# Production-style stack: HTTPS on one domain, only ports 80 and 443 published, no password has a default.
+# It is separate from docker-compose.yml (own project name, own volumes and network) and is NOT an override of it.
+# Always pass the env file, for every command (up, ps, logs, down):
+#
+#   docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build
+#
+# See "Production-style deployment" in README.md. The LLM is always the local mock and the data is synthetic.
+# Every variable starts with PROD_, so that a development .env next to this file can never fill one in.
+name: careplan-prod
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+# The address the browser uses. Keycloak, the token issuer, the allowed origin and the web build all derive from it.
+x-public-url: &public-url "https://${PROD_DOMAIN:?set PROD_DOMAIN}"
+
+services:
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prod
+      args:
+        # Written into the JavaScript at build time: rebuild this image after changing PROD_DOMAIN.
+        VITE_KEYCLOAK_URL: *public-url
+    environment:
+      SITE_DOMAIN: ${PROD_DOMAIN:?set PROD_DOMAIN}
+      SITE_TLS: ${PROD_TLS:?set PROD_TLS to internal or to an e-mail address for Lets Encrypt}
+    ports:
+      # The only published ports. 127.0.0.1 = this computer only; 0.0.0.0 = a public server.
+      - "${PROD_BIND_ADDRESS:?set PROD_BIND_ADDRESS}:80:80"
+      - "${PROD_BIND_ADDRESS:?set PROD_BIND_ADDRESS}:443:443"
+    volumes:
+      # Certificates, private keys and the ACME account. Kept across container replacements: Let's Encrypt limits
+      # how often a certificate for the same name is issued.
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      backend:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    mem_limit: 128m
+    restart: unless-stopped
+    logging: *logging
+
+  keycloak-db:
+    image: postgres:15-alpine
+    command: ["postgres", "-c", "log_error_verbosity=terse"]
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: ${PROD_KEYCLOAK_DB_PASSWORD:?set PROD_KEYCLOAK_DB_PASSWORD}
+    volumes:
+      - keycloak_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keycloak -d keycloak"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 256m
+    restart: unless-stopped
+    logging: *logging
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4.0
+    command: ["start", "--import-realm"]
+    depends_on:
+      keycloak-db:
+        condition: service_healthy
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://keycloak-db:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${PROD_KEYCLOAK_DB_PASSWORD:?set PROD_KEYCLOAK_DB_PASSWORD}
+      # Behind the proxy: public URLs (issuer, redirects, form actions) use KC_HOSTNAME; Caddy terminates TLS and
+      # talks plain HTTP to Keycloak inside the Docker network, passing the original request in X-Forwarded-*.
+      KC_HOSTNAME: *public-url
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HEALTH_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${PROD_KEYCLOAK_ADMIN_USER:?set PROD_KEYCLOAK_ADMIN_USER}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${PROD_KEYCLOAK_ADMIN_PASSWORD:?set PROD_KEYCLOAK_ADMIN_PASSWORD}
+      # Read by the placeholders in keycloak/careplan-realm.json, only when the realm is imported the first time.
+      CAREPLAN_APP_URL: *public-url
+      CAREPLAN_ASSISTANT_PASSWORD: ${PROD_ASSISTANT_PASSWORD:?set PROD_ASSISTANT_PASSWORD}
+      CAREPLAN_PHARMACIST_PASSWORD: ${PROD_PHARMACIST_PASSWORD:?set PROD_PHARMACIST_PASSWORD}
+      JAVA_OPTS_KC_HEAP: -Xms128m -Xmx512m
+    volumes:
+      - ./keycloak/careplan-realm.json:/opt/keycloak/data/import/careplan-realm.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/localhost/9000; printf \"GET /health/ready HTTP/1.0\\r\\n\\r\\n\" >&3; grep -q UP <&3'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    mem_limit: 1g
+    restart: unless-stopped
+    logging: *logging
+
+  postgres:
+    image: postgres:15-alpine
+    # No error DETAIL lines in the server log: they repeat a rejected row's values (patient names, MRNs, plan content).
+    command: ["postgres", "-c", "log_error_verbosity=terse"]
+    environment:
+      POSTGRES_DB: careplan
+      POSTGRES_USER: careplan_user
+      POSTGRES_PASSWORD: ${PROD_DB_PASSWORD:?set PROD_DB_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U careplan_user -d careplan"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    mem_limit: 384m
+    restart: unless-stopped
+    logging: *logging
+
+  # Not the queue here (that is Kafka), but the backend's health check includes Redis.
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    mem_limit: 128m
+    restart: unless-stopped
+    logging: *logging
+
+  # Single node, KRaft, no authentication: reachable only from the containers of this stack.
+  kafka:
+    image: apache/kafka:4.1.1
+    hostname: kafka
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "KAFKA_HEAP_OPTS=-Xmx128m /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+    mem_limit: 1g
+    restart: unless-stopped
+    logging: *logging
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    depends_on:
+      keycloak:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    # No env_file: backend/.env belongs to development and may hold real API keys.
+    environment:
+      # The issuer is the public address (it is what the tokens say); the signing keys are fetched internally.
+      KEYCLOAK_ISSUER_URI: "https://${PROD_DOMAIN:?set PROD_DOMAIN}/realms/careplan"
+      KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/careplan/protocol/openid-connect/certs
+      # The backend sees plain HTTP from the proxy while the browser's Origin is https, so it treats the browser's
+      # requests as cross-origin: without this exact value every order submission is refused with 403.
+      CAREPLAN_ALLOWED_ORIGINS: *public-url
+      METRICS_USER: ${PROD_METRICS_USER:?set PROD_METRICS_USER}
+      METRICS_PASSWORD: ${PROD_METRICS_PASSWORD:?set PROD_METRICS_PASSWORD}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/careplan
+      SPRING_DATASOURCE_USERNAME: careplan_user
+      SPRING_DATASOURCE_PASSWORD: ${PROD_DB_PASSWORD:?set PROD_DB_PASSWORD}
+      SPRING_REDIS_HOST: redis
+      SPRING_REDIS_PORT: 6379
+      CAREPLAN_QUEUE_TYPE: kafka
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      # Fixed, not variables: this stack must never call a real model.
+      LLM_MOCK_ENABLED: "true"
+      LLM_PROVIDER: local
+      # The development defaults print every SQL statement and DEBUG messages.
+      SPRING_JPA_SHOW_SQL: "false"
+      LOGGING_LEVEL_COM_PAGE24_BACKEND: INFO
+      LOGGING_LEVEL_ORG_HIBERNATE_SQL: WARN
+      JAVA_TOOL_OPTIONS: -Xmx512m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://localhost:8080/actuator/health | grep -q UP"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 60s
+    mem_limit: 1g
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  caddy_data:
+  caddy_config:
+  keycloak_data:
+  postgres_data:
+  kafka_data:

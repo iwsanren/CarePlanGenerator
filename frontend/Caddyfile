@@ -1,0 +1,53 @@
+# The only public entry point of the production stack (docker-compose.prod.yml): HTTPS, the static web application,
+# and a reverse proxy to the backend and to the sign-in pages of Keycloak. Everything else is on the internal network.
+#
+# SITE_DOMAIN  public host name without scheme or port, for example careplan.localhost
+# SITE_TLS     "internal" = certificate from Caddy's own local authority (browsers warn about it);
+#              an e-mail address = certificate from Let's Encrypt (the domain must point here, ports 80/443 open)
+{
+	admin off
+
+	# Privacy: the order search sends patient name and MRN as query parameters. There is no access log, and the
+	# request URI and headers (Referer, Authorization) are removed from the error log, which Caddy writes when a
+	# request cannot be handled, for example while the backend restarts.
+	log {
+		format filter {
+			wrap console
+			fields {
+				request>uri delete
+				request>headers delete
+			}
+		}
+	}
+}
+
+{$SITE_DOMAIN} {
+	tls {$SITE_TLS}
+	encode zstd gzip
+
+	# "route" keeps the written order: the first matching line wins.
+	route {
+		# Path tricks (";", encoded dots or slashes, "..") that could make Keycloak read another realm than the one
+		# matched here. Only the path is tested, not the query string.
+		@trick expression `{http.request.orig_uri}.matches("^[^?]*(;|%2[eEfF]|%5[cC]|%3[bB]|/[.][.]?(/|[?]|$))")`
+		respond @trick 404
+
+		# Operations endpoints, the Keycloak admin console and self-registration of clients are never public.
+		@private path /actuator /actuator/* /admin /admin/* /metrics /metrics/* /health /health/* /v3/api-docs /v3/api-docs/* /swagger-ui /swagger-ui/* /swagger-ui.html /realms/careplan/clients-registrations /realms/careplan/clients-registrations/*
+		respond @private 404
+
+		reverse_proxy /api/* backend:8080
+
+		# Only the application's realm. The "master" realm (administrator sign-in) is not forwarded.
+		reverse_proxy /realms/careplan/* keycloak:8080
+		reverse_proxy /resources/* keycloak:8080
+		@otherRealms path /realms /realms/*
+		respond @otherRealms 404
+
+		# The web application. Unknown paths get index.html, so that reloading a deep link such as
+		# /orders/1/versions is handled by the React router instead of ending in 404.
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}
