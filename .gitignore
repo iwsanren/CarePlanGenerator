@@ -30,6 +30,21 @@ auth-compose.log
 backend/auth-test.log
 frontend/test-results/
 frontend/playwright-report/
+# environment files hold real values; only the *.example templates are committed (this repository is public)
 .env
+.env.*
+!.env.example
+!.env.prod.example
+
+# certificates and private keys
+*.pem
+*.key
+*.crt
+*.cer
+*.p12
+*.pfx
+*.jks
+*.keystore
+certs/
 
 .claude/

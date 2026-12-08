@@ -4,3 +4,11 @@
 Jenkinsfile text eol=lf
 jenkins/** text eol=lf
 ci/** text eol=lf
+
+# The production deployment: proxy configuration, compose file, realm import and scripts that go to a Linux server.
+Caddyfile text eol=lf
+Dockerfile.prod text eol=lf
+docker-compose.prod.yml text eol=lf
+.env.prod.example text eol=lf
+keycloak/** text eol=lf
+deploy/** text eol=lf
