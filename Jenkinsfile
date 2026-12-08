@@ -3,7 +3,7 @@
 //   Backend verify                 tests, JaCoCo threshold, Checkstyle, SpotBugs, "Testcontainers not skipped" check
 //   Frontend lint, test, build     npm ci, lint, test with coverage, build
 //   Docker build (backend)         docker build, nothing is pushed
-//   Docker build (frontend)        docker build, nothing is pushed
+//   Docker build (frontend)        docker build, nothing is pushed; also the production compose check and web image
 //   Deploy                         off unless the DEPLOY parameter is ticked (and not implemented yet)
 //
 // Each group is wrapped in catchError: a failing group turns the build red but the next group still runs, like the
@@ -51,6 +51,7 @@ pipeline {
         FRONTEND_TEST_WORKERS = '4'
         BACKEND_IMAGE = "careplan-backend:jenkins-${BUILD_NUMBER}"
         FRONTEND_IMAGE = "careplan-frontend:jenkins-${BUILD_NUMBER}"
+        WEB_IMAGE = "careplan-web:jenkins-${BUILD_NUMBER}"
     }
 
     stages {
@@ -160,6 +161,16 @@ pipeline {
                     timed('Docker build: frontend image') {
                         sh 'docker build --pull --tag "${FRONTEND_IMAGE}" ./frontend'
                     }
+                    // docker-compose.prod.yml: configuration only, nothing is started.
+                    timed('Docker build: production compose check') {
+                        sh 'bash ci/check-prod-compose.sh'
+                    }
+                    timed('Docker build: production web image and Caddy configuration') {
+                        sh '''
+                            docker build --pull --file frontend/Dockerfile.prod --build-arg VITE_KEYCLOAK_URL=https://careplan.invalid --tag "${WEB_IMAGE}" ./frontend
+                            docker run --rm --env SITE_DOMAIN=careplan.invalid --env SITE_TLS=internal "${WEB_IMAGE}" caddy validate --config /etc/caddy/Caddyfile
+                        '''
+                    }
                 }
             }
         }
@@ -182,7 +193,7 @@ pipeline {
         always {
             // Remove only the tags this build created, so images do not pile up. Never a global prune: the same
             // Docker engine holds other projects' images and volumes.
-            sh 'docker rmi "${BACKEND_IMAGE}" "${FRONTEND_IMAGE}" > /dev/null 2>&1 || true'
+            sh 'docker rmi "${BACKEND_IMAGE}" "${FRONTEND_IMAGE}" "${WEB_IMAGE}" > /dev/null 2>&1 || true'
             script {
                 if (env.TIMINGS) {
                     echo "Timing summary (seconds per step):\n${env.TIMINGS}"
