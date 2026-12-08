@@ -139,3 +139,17 @@ jobs:
 
       - name: Build ${{ matrix.service }} image
         run: docker build --pull --tag careplan-${{ matrix.service }}:ci ./${{ matrix.service }}
+
+      # The production stack (docker-compose.prod.yml) is checked in the frontend job, because its web image is built
+      # from the frontend. Nothing is started: the script only runs `docker compose config`.
+      - name: Check the production compose file
+        if: matrix.service == 'frontend'
+        run: bash ci/check-prod-compose.sh
+
+      - name: Build the production web image
+        if: matrix.service == 'frontend'
+        run: docker build --pull --file frontend/Dockerfile.prod --build-arg VITE_KEYCLOAK_URL=https://careplan.invalid --tag careplan-web:ci ./frontend
+
+      - name: Validate the Caddy configuration
+        if: matrix.service == 'frontend'
+        run: docker run --rm --env SITE_DOMAIN=careplan.invalid --env SITE_TLS=internal careplan-web:ci caddy validate --config /etc/caddy/Caddyfile
