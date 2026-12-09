@@ -174,7 +174,7 @@ Realm import is versioned in `keycloak/careplan-realm.json`; passwords are envir
 
 For direct API tools, send `Authorization: Bearer <access_token>` with an access token from the browser's Authorization Code login. Do not put tokens in URLs or use the ID token for API calls. Downloads/exports in React use authenticated Axios blob requests.
 
-Root `.env` configures the public Keycloak URL, demo/admin/Keycloak DB credentials, pharmacy DB password, CORS and monitoring credentials. `backend/.env` configures optional LLM settings. Changing the public URL also requires updating the SPA redirect/logout URIs and web origins in Keycloak. The guide explains the separate public issuer and internal Docker JWKS URL. PostgreSQL initialization passwords also apply only to a new database; rotate existing DB credentials deliberately.
+Root `.env` configures the public Keycloak URL, demo/admin/Keycloak DB credentials, pharmacy DB password, CORS and monitoring credentials. `backend/.env` configures optional LLM settings. The SPA redirect/logout URIs and web origin come from `CAREPLAN_APP_URL` (default `http://localhost:3000`) when the realm is first imported; on an existing database change them in the admin console. A newly imported realm also has brute force protection: ten wrong passwords, or two within one second, lock that account for 1 to 5 minutes (never permanently). An existing Keycloak database keeps its old setting. The guide explains the separate public issuer and internal Docker JWKS URL. PostgreSQL initialization passwords also apply only to a new database; rotate existing DB credentials deliberately.
 
 </details>
 
@@ -615,7 +615,7 @@ Menu and option names differ slightly between plugin versions; the settings that
 | `Backend verify` | Java 17 check against `pom.xml`, Docker check, `./mvnw -B -ntp verify` in `backend/`, Testcontainers-not-skipped check | a test fails, JaCoCo line or branch coverage is below the `pom.xml` thresholds, Checkstyle or SpotBugs reports a problem, `JAVA_VERSION` in `ci.yml` differs from `java.version` in `pom.xml`, or a `*PostgresTest` was skipped |
 | `Frontend lint, test, build` | Node 22: `npm ci`, `npm run lint`, `npm run test:coverage`, `npm run build` in `frontend/` | an ESLint warning or error, a failing test, coverage below `COVERAGE_THRESHOLDS` in `vitest.config.ts`, or a TypeScript or Vite build error |
 | `Docker build (backend)` | `docker build ./backend` (build only, nothing is pushed) | the Dockerfile cannot build from a clean checkout |
-| `Docker build (frontend)` | `docker build ./frontend` (build only, nothing is pushed) | the Dockerfile cannot build from a clean checkout |
+| `Docker build (frontend)` | `docker build ./frontend`, then for the [production-style stack](#production-style-deployment): `ci/check-prod-compose.sh`, the web image from `frontend/Dockerfile.prod` and `caddy validate` (build and check only, nothing is started or pushed) | a Dockerfile cannot build from a clean checkout, the production compose file breaks one of its rules, or the Caddy configuration is invalid |
 
 Playwright end-to-end tests (`frontend/e2e/`) are not part of CI: they need the whole Docker Compose stack and Keycloak.
 
@@ -640,13 +640,91 @@ docker build ./backend && docker build ./frontend
 
 Renaming a job's `name:` in `ci.yml` or adding `paths:` filters to the workflow breaks these required checks (they stay "Expected" forever), so change the rule together with the workflow. Branch protection needs a public repository or a paid plan.
 
+## Production-style deployment
+
+`docker-compose.prod.yml` runs the application the way a public server would: HTTPS on one domain, a static web build, Keycloak in production mode, only ports 80 and 443 published and no password with a default. So far it has been prepared for local use; no cloud resources are created. The LLM is always the local mock, the queue is Kafka and the data is synthetic. The development stack (`docker-compose.yml`) is separate: other project name, volumes and network.
+
+```
+browser --https--> web (Caddy, ports 80/443)
+                     |-- /api/*                               --> backend
+                     |-- /realms/careplan/*, /resources/*     --> keycloak
+                     |-- /actuator, /admin, other realms ...  --> 404
+                     `-- everything else                      --> the built React files
+backend --> postgres, kafka, redis, keycloak (signing keys)    internal network only
+```
+
+HTTPS is not optional: the browser APIs that `keycloak-js` needs for signing in (`crypto.subtle`, `crypto.randomUUID`) exist only on HTTPS pages and on localhost.
+
+| File | What it is |
+|---|---|
+| `docker-compose.prod.yml` | The stack |
+| `.env.prod.example` | Template of the settings; copy to `.env.prod`, which git ignores |
+| `frontend/Dockerfile.prod`, `frontend/Caddyfile` | Web build and the reverse proxy (HTTPS, routes, logging) |
+| `ci/check-prod-compose.sh` | Checks the compose file in CI without starting anything |
+| `deploy/*.ps1` | Create `.env.prod`, write and upload a synthetic import file, measure memory |
+
+### Settings
+
+| Variable | Meaning |
+|---|---|
+| `PROD_DOMAIN` | Host name only. Keycloak's public URL, the token issuer, the allowed CORS origin, the redirect URIs and the web build all derive from it |
+| `PROD_TLS` | `internal` for a self-signed certificate, or an e-mail address for Let's Encrypt (the domain must point to the server, ports 80 and 443 open) |
+| `PROD_BIND_ADDRESS` | `127.0.0.1` locally, `0.0.0.0` on a server |
+| `PROD_*_PASSWORD`, `PROD_*_USER` | Database, Keycloak administrator, demo account and metrics credentials; letters and digits only |
+
+`VITE_KEYCLOAK_URL` is written into the JavaScript while the image is built, so changing `PROD_DOMAIN` needs a rebuild. Keycloak imports the realm only into an empty database: after that, change the domain, redirect URIs or demo passwords in Keycloak itself (or delete the production volumes).
+
+### Run it locally
+
+In PowerShell, from the repository root. Create `.env.prod` once, then open it to read the demo passwords:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy\new-env-prod.ps1
+```
+
+```powershell
+docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build
+```
+
+Open <https://careplan.localhost> and accept the certificate warning (the certificate comes from Caddy's own authority). Pass `--env-file .env.prod` with every command, including `ps`, `logs` and `down`. `down` keeps the data; `down -v` deletes the production volumes only. Never paste the output of `docker compose ... config` anywhere: it contains every password.
+
+The bulk import has no page. Write a file of synthetic rows, then upload it with the script, which asks you to copy the `Authorization` header of any `/api/v1/` request from the browser's developer tools (it expires after five minutes and stays on your computer):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy\new-import-csv.ps1
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy\import-sample.ps1
+```
+
+### Administration
+
+The admin console is not reachable from outside. Use the CLI inside the container (it asks for the administrator password):
+
+```powershell
+docker compose --env-file .env.prod -f docker-compose.prod.yml exec keycloak /opt/keycloak/bin/kcadm.sh config credentials --server http://localhost:8080 --realm master --user kcadmin
+```
+
+### Security and privacy notes
+
+- Brute force protection locks an account temporarily, never permanently. On a public demo, anyone who knows a user name can keep that account locked for a few minutes at a time.
+- The order search sends patient name and MRN as query parameters, so the proxy writes no access log and removes the request URI and headers from its error log. Keep it that way, and apply the same rule to anything added in front of it (a load balancer, a CDN).
+- Redis and Kafka have no authentication; they are reachable only from containers of this stack.
+- Seeded sample data contains two `PENDING` orders that were never queued; they stay pending.
+- Monitoring (`docker-compose.monitoring.yml`) belongs to the development stack and is not part of this one.
+
+### Machine size
+
+Peak memory of building the images, measured in containers limited to 4 GB and 2 CPUs (including file cache): backend (Maven) about 1.1 GB, web (`npm ci` and build) about 1.0 GB, and Compose builds both at the same time. Do not build on a small server while the stack is running: build elsewhere and push the images to a registry, or stop the stack first and have swap.
+
 ## Jenkins (local)
 
 The `Jenkinsfile` runs the same checks as `.github/workflows/ci.yml` on a Jenkins that lives on your own computer. GitHub Actions stays the required check for pull requests; Jenkins is the self-hosted counterpart (and the place where a deployment stage can be added later). Everything under `jenkins/` is generic: it knows nothing about this project, so another project only needs its own `Jenkinsfile`.
 
 | File | What it is |
 |---|---|
-| `jenkins/Dockerfile` | Jenkins LTS (Java 21) plus JDK 17, Node 22, the `docker` CLI and buildx, copied from official images |
+| `jenkins/Dockerfile` | Jenkins LTS (Java 21) plus JDK 17, Node 22, the `docker` CLI with buildx and compose, copied from official images |
 | `jenkins/plugins.txt` | The plugins, every one pinned to an exact version |
 | `jenkins/docker-compose.yml` | Runs it: UI on `127.0.0.1:8090`, data in the `jenkins_home` volume, Docker socket mounted |
 | `Jenkinsfile` | The pipeline (stages below) |
@@ -723,7 +801,7 @@ Four groups, in this order, named like the GitHub checks. Each is wrapped in `ca
 | Checkout | clean workspace, `checkout scm` |
 | Backend verify | JDK 17 matches `pom.xml`, Docker reachable, `./mvnw -B -ntp verify` (tests, JaCoCo thresholds, Checkstyle, SpotBugs), no `*PostgresTest` skipped |
 | Frontend lint, test, build | `npm ci`, `npm run lint`, `npm run test:coverage` (thresholds from `vitest.config.ts`), `npm run build` |
-| Docker build (backend), Docker build (frontend) | `docker build --pull`, nothing is pushed; the two tags are removed at the end |
+| Docker build (backend), Docker build (frontend) | `docker build --pull`, nothing is pushed; the frontend group also checks the production compose file and builds the production web image. The tags are removed at the end |
 | Deploy | only with the `DEPLOY` parameter ticked (default off, and only if everything above passed). It is not implemented yet and fails with a clear message instead of pretending |
 
 Archived on every build: the JUnit results (backend and frontend), the JaCoCo report (`backend/target/site/jacoco/index.html`), the frontend coverage (`frontend/coverage/`) and `timings.txt` (seconds per step, also printed at the end of the log). When a build is not green, the surefire reports, `checkstyle-result.xml` and `spotbugsXml.xml` are archived too. The build page shows each stage's duration (Stage View).
