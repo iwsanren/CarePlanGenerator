@@ -1,0 +1,8 @@
+# Copy to terraform.tfvars (ignored by git). No secret belongs here.
+alert_email = "you@example.com"
+
+# aws_region       = "eu-north-1"
+# aws_profile      = "careplan"
+# instance_type    = "c7i-flex.large"
+# auto_stop_hours  = 6
+# budget_limit_usd = 10

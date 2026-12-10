@@ -10,6 +10,8 @@ notes/
 **/.terraform.tfstate.lock.info
 **/*.tfvars
 !**/*.tfvars.example
+**/*.tfplan
+**/tfplan
 
 # instructions
 AGENTS.md

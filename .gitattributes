@@ -12,3 +12,4 @@ docker-compose.prod.yml text eol=lf
 .env.prod.example text eol=lf
 keycloak/** text eol=lf
 deploy/** text eol=lf
+infra/ec2/** text eol=lf

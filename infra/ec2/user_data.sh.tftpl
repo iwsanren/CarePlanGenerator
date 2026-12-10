@@ -1,0 +1,35 @@
+#!/bin/bash
+# Runs once, at the first boot. It installs the tools, adds swap and puts the "careplan" command in place; everything
+# else is in the repository (deploy/aws/server/careplan.sh) and changes with "careplan deploy".
+# This is a Terraform template: only the values in the configuration block are filled in.
+# Log on the machine: /var/log/cloud-init-output.log
+set -eux -o pipefail
+export DEBIAN_FRONTEND=noninteractive
+
+apt-get -o DPkg::Lock::Timeout=600 update
+apt-get -o DPkg::Lock::Timeout=600 install -y docker.io docker-compose-v2 git curl
+snap wait system seed.loaded
+snap install aws-cli --classic
+
+fallocate -l 2G /swapfile
+chmod 600 /swapfile
+mkswap /swapfile
+swapon /swapfile
+echo '/swapfile none swap sw 0 0' >> /etc/fstab
+
+mkdir -p /etc/careplan
+cat > /etc/careplan/config <<'CONFIG'
+AWS_REGION=${region}
+BACKUP_BUCKET=${backup_bucket}
+REPO_URL=${repository_url}
+AUTO_STOP_HOURS=${auto_stop_hours}
+CONFIG
+
+cat > /usr/local/bin/careplan <<'WRAPPER'
+#!/bin/sh
+exec bash /opt/careplan/deploy/aws/server/careplan.sh "$@"
+WRAPPER
+chmod 755 /usr/local/bin/careplan
+
+git clone "${repository_url}" /opt/careplan
+careplan install
