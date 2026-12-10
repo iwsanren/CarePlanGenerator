@@ -615,7 +615,7 @@ Menu and option names differ slightly between plugin versions; the settings that
 | `Backend verify` | Java 17 check against `pom.xml`, Docker check, `./mvnw -B -ntp verify` in `backend/`, Testcontainers-not-skipped check | a test fails, JaCoCo line or branch coverage is below the `pom.xml` thresholds, Checkstyle or SpotBugs reports a problem, `JAVA_VERSION` in `ci.yml` differs from `java.version` in `pom.xml`, or a `*PostgresTest` was skipped |
 | `Frontend lint, test, build` | Node 22: `npm ci`, `npm run lint`, `npm run test:coverage`, `npm run build` in `frontend/` | an ESLint warning or error, a failing test, coverage below `COVERAGE_THRESHOLDS` in `vitest.config.ts`, or a TypeScript or Vite build error |
 | `Docker build (backend)` | `docker build ./backend` (build only, nothing is pushed) | the Dockerfile cannot build from a clean checkout |
-| `Docker build (frontend)` | `docker build ./frontend`, then for the [production-style stack](#production-style-deployment): `ci/check-prod-compose.sh`, the web image from `frontend/Dockerfile.prod` and `caddy validate` (build and check only, nothing is started or pushed) | a Dockerfile cannot build from a clean checkout, the production compose file breaks one of its rules, or the Caddy configuration is invalid |
+| `Docker build (frontend)` | `docker build ./frontend`, then for the [production-style stack](#production-style-deployment): `ci/check-prod-compose.sh`, the web image from `frontend/Dockerfile.prod`, the Keycloak image from `keycloak/Dockerfile.prod` and `caddy validate` (build and check only, nothing is started or pushed) | a Dockerfile cannot build from a clean checkout, the production compose file breaks one of its rules, or the Caddy configuration is invalid |
 
 Playwright end-to-end tests (`frontend/e2e/`) are not part of CI: they need the whole Docker Compose stack and Keycloak.
 
@@ -642,7 +642,7 @@ Renaming a job's `name:` in `ci.yml` or adding `paths:` filters to the workflow 
 
 ## Production-style deployment
 
-`docker-compose.prod.yml` runs the application the way a public server would: HTTPS on one domain, a static web build, Keycloak in production mode, only ports 80 and 443 published and no password with a default. So far it has been prepared for local use; no cloud resources are created. The LLM is always the local mock, the queue is Kafka and the data is synthetic. The development stack (`docker-compose.yml`) is separate: other project name, volumes and network.
+`docker-compose.prod.yml` runs the application the way a public server would: HTTPS on one domain, a static web build, Keycloak in production mode, only ports 80 and 443 published and no password with a default. This section runs it on your own computer; [Deploy to AWS](#deploy-to-aws-one-ec2-instance) runs it on a server. The LLM is always the local mock, the queue is Kafka and the data is synthetic. The development stack (`docker-compose.yml`) is separate: other project name, volumes and network.
 
 ```
 browser --https--> web (Caddy, ports 80/443)
@@ -711,12 +711,205 @@ docker compose --env-file .env.prod -f docker-compose.prod.yml exec keycloak /op
 - Brute force protection locks an account temporarily, never permanently. On a public demo, anyone who knows a user name can keep that account locked for a few minutes at a time.
 - The order search sends patient name and MRN as query parameters, so the proxy writes no access log and removes the request URI and headers from its error log. Keep it that way, and apply the same rule to anything added in front of it (a load balancer, a CDN).
 - Redis and Kafka have no authentication; they are reachable only from containers of this stack.
+- Keycloak's built-in `admin-cli` client accepts a user name and password directly at the realm's token endpoint, which is public. Such a token lacks the `careplan-api` audience, so the API refuses it, and brute force protection applies, but it can be used to test a guessed password.
 - Seeded sample data contains two `PENDING` orders that were never queued; they stay pending.
 - Monitoring (`docker-compose.monitoring.yml`) belongs to the development stack and is not part of this one.
 
 ### Machine size
 
 Peak memory of building the images, measured in containers limited to 4 GB and 2 CPUs (including file cache): backend (Maven) about 1.1 GB, web (`npm ci` and build) about 1.0 GB, and Compose builds both at the same time. Do not build on a small server while the stack is running: build elsewhere and push the images to a registry, or stop the stack first and have swap.
+
+## Deploy to AWS (one EC2 instance)
+
+The production stack above on a single EC2 instance, meant to be switched on for a demo and off afterwards. No ECS, RDS, MSK, load balancer or NAT gateway. Synthetic data and the mock LLM only.
+
+```
+GitHub Actions --build--> GHCR (public images, tagged with the commit)
+                              |  pull
+browser --https--> EC2 c7i-flex.large (Ubuntu 24.04): the compose stack
+you ----SSM Session Manager-->|        no SSH, no key pair; only ports 80 and 443 open
+                              |--> SSM Parameter Store /careplan/prod/*   (passwords, tokens)
+                              |--> S3 bucket                              (database dumps)
+```
+
+| File | What it is |
+|---|---|
+| `infra/ec2/` | Terraform: VPC, security group, instance role, instance, backup bucket, budget |
+| `deploy/aws/put-secrets.ps1` | Writes passwords and settings to Parameter Store (run on your computer) |
+| `deploy/aws/server/careplan.sh` | `sudo careplan ...` on the server: deploy, logs, backup, restore, rotate |
+| `deploy/aws/compose.images.yml` | Compose override: use the published images instead of building |
+| `.github/workflows/publish-images.yml` | Builds and pushes the three images (started by hand) |
+| `keycloak/Dockerfile.prod` | Keycloak with its build step done in advance |
+
+### Cost
+
+Estimate for `eu-north-1`, US dollars before tax, as of December 2026. The instance price is from third-party price lists and the disk price is not confirmed; check them in the AWS pricing calculator.
+
+| Item | 40 h a month | always on |
+|---|---|---|
+| EC2 `c7i-flex.large` (about 0.091/h) | 3.6 | 66 |
+| Public IPv4 (0.005/h) | 0.2 | 3.7 |
+| 20 GB gp3 volume (about 0.084/GB-month) | 1.7 | 1.7 |
+| Backups in S3, Parameter Store, Session Manager, budget, DuckDNS, GHCR | about 0 | about 0 |
+| **Total** | **about 5.5** | **about 72** |
+
+**Still billed while the instance is stopped:** the volume (about 1.7 a month) and the stored backups. The public IP is released on stop, so it costs nothing then. On an AWS free plan the account closes when the credits or the six months run out: left on all the time, 200 dollars of credit last less than three months.
+
+### Before the first time
+
+- AWS CLI 2.32 or later, Terraform 1.6 or later, and a signed-in profile: `aws login --profile careplan`. The commands below use `eu-north-1`; set `aws_region` and pass `-Region` for another one.
+- A free subdomain at <https://www.duckdns.org> and its token. The name is built into the web image and into the Keycloak realm, so choose it once.
+- This code merged into `main`: the server clones the repository, and the publish workflow is only offered for the default branch.
+
+### First deployment
+
+All commands in PowerShell from the repository root unless marked as server commands.
+
+**1. Secrets.** Asks for the host name (`yourname.duckdns.org`), an e-mail address for Let's Encrypt and the DuckDNS token, and generates the passwords. Expected: a `stored` line for each of the eleven settings.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy\aws\put-secrets.ps1
+```
+
+**2. Images.** On GitHub: Actions, *Publish images*, *Run workflow*, enter the same host name. Expected: green, and the run summary shows `sudo careplan deploy <commit>`. After the first run make the three packages public (your profile, Packages, each package, Package settings, Change visibility), or the server cannot pull them.
+
+**3. Infrastructure.** Copy the example and put your e-mail address in it, then plan and apply. Expected: `Plan: 19 to add`, then `Apply complete!` with the instance id.
+
+```powershell
+Copy-Item infra\ec2\terraform.tfvars.example infra\ec2\terraform.tfvars
+```
+
+```powershell
+terraform -chdir=infra/ec2 init
+```
+
+```powershell
+terraform -chdir=infra/ec2 plan -out=tfplan
+```
+
+```powershell
+terraform -chdir=infra/ec2 apply tfplan
+```
+
+**4. Deploy.** Open the `shell_in_browser` address from the Terraform output (Session Manager; it can take two or three minutes after the apply before it connects). Then on the server:
+
+```bash
+sudo cloud-init status --wait
+```
+
+```bash
+sudo careplan deploy <commit>
+```
+
+Expected: `status: done`, then after a few minutes `deployed <commit>`. The first start imports the Keycloak realm and creates the database schema.
+
+### Check that it is right
+
+1. Open `https://yourname.duckdns.org` (no certificate warning), sign in as `pharmacist`, create an order, wait for `completed`, open Version history and approve. The password:
+
+```powershell
+aws ssm get-parameter --name /careplan/prod/PROD_PHARMACIST_PASSWORD --with-decryption --query Parameter.Value --output text --profile careplan --region eu-north-1
+```
+
+2. On the server. Expected: `terse`.
+
+```bash
+sudo docker exec careplan-prod-postgres-1 psql -U careplan_user -d careplan -tAc "SHOW log_error_verbosity"
+```
+
+3. From your computer, with your host name. Expected: `True` only for 80 and 443 (each closed port takes about 20 seconds).
+
+```powershell
+foreach ($port in 22,80,443,3000,5432,6379,8080,8081,9000,9092) { "$port open=$((Test-NetConnection yourname.duckdns.org -Port $port -WarningAction SilentlyContinue).TcpTestSucceeded)" }
+```
+
+4. The budget. Expected: `careplan-prod-monthly` in the list.
+
+```powershell
+aws budgets describe-budgets --account-id (aws sts get-caller-identity --profile careplan --query Account --output text) --query "Budgets[].BudgetName" --profile careplan
+```
+
+### Switch off and on
+
+The instance also shuts itself down 6 hours after each start (`auto_stop_hours`). To keep it on for the current session, run `sudo systemctl stop careplan-autostop.timer` on the server.
+
+```powershell
+$id = terraform -chdir=infra/ec2 output -raw instance_id
+```
+
+```powershell
+aws ec2 stop-instances --instance-ids $id --profile careplan --region eu-north-1
+```
+
+```powershell
+aws ec2 start-instances --instance-ids $id --profile careplan --region eu-north-1
+```
+
+After a start, allow three to five minutes: the machine gets a new IP address, updates the DuckDNS record by itself, and Docker starts the containers again. The data is still there.
+
+### Update, roll back, logs
+
+- **Update:** push to `main`, run *Publish images*, then on the server `sudo careplan backup` and `sudo careplan deploy <new commit>`. Expected: `backup <name>`, `deployed <commit>`.
+- **Roll back:** `sudo cat /etc/careplan/releases` lists what ran before; `sudo careplan deploy <older commit>`. Database migrations only go forward: if the newer version added one, also restore the backup taken before the update. A commit older than the first deployable one cannot be deployed.
+- **Logs:** `sudo careplan status`, `sudo careplan logs backend` (add `-f` to follow). First boot: `/var/log/cloud-init-output.log`. DNS update: `sudo journalctl -u careplan-dns`.
+
+### Backup and restore
+
+```bash
+sudo careplan backup
+```
+
+```bash
+sudo careplan restore 20261215T093000Z
+```
+
+`backup` dumps the application and the Keycloak database into the backup bucket (kept 30 days) and prints the name. `restore` asks you to type `restore`, stops the web, backend and Keycloak containers, replaces both databases and starts them again. Try a restore once before you rely on it. The certificate is not part of the backup: a rebuilt machine requests a new one, and Let's Encrypt issues the same name at most five times a week.
+
+### Rotating a secret
+
+Changing the stored value alone changes nothing: the databases and Keycloak keep the password they were created with.
+
+For `PROD_DB_PASSWORD`, `PROD_KEYCLOAK_DB_PASSWORD`, `PROD_KEYCLOAK_ADMIN_PASSWORD`, `PROD_ASSISTANT_PASSWORD`, `PROD_PHARMACIST_PASSWORD` and `PROD_METRICS_PASSWORD`, first on your computer:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy\aws\put-secrets.ps1 -Replace PROD_PHARMACIST_PASSWORD
+```
+
+then on the server (it changes the password where it is held and recreates the containers; expected `... rotated`):
+
+```bash
+sudo careplan rotate PROD_PHARMACIST_PASSWORD
+```
+
+- **DuckDNS token:** create a new one on duckdns.org, `put-secrets.ps1 -Replace DUCKDNS_TOKEN`, then `sudo careplan dns`.
+- **E-mail address:** `-Replace PROD_TLS`, then `sudo careplan deploy <current commit>`.
+- **Host name:** needs new images and a new Keycloak realm; it is easier to destroy and deploy again.
+
+### Destroy everything
+
+Take a backup first and download it if you want to keep the data: the bucket is deleted too.
+
+```powershell
+terraform -chdir=infra/ec2 destroy
+```
+
+```powershell
+foreach ($name in ((aws ssm get-parameters-by-path --path /careplan/prod --query "Parameters[].Name" --output text --profile careplan --region eu-north-1) -split '\s+' | Where-Object { $_ })) { aws ssm delete-parameter --name $name --profile careplan --region eu-north-1 }
+```
+
+Then delete the three packages on GitHub and the subdomain on DuckDNS. Check that nothing is left; each command should print `[]`:
+
+```powershell
+aws ec2 describe-volumes --query "Volumes[].VolumeId" --profile careplan --region eu-north-1
+```
+
+```powershell
+aws ec2 describe-addresses --query "Addresses[].PublicIp" --profile careplan --region eu-north-1
+```
+
+```powershell
+aws ec2 describe-snapshots --owner-ids self --query "Snapshots[].SnapshotId" --profile careplan --region eu-north-1
+```
 
 ## Jenkins (local)
 
