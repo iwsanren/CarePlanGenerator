@@ -150,6 +150,10 @@ jobs:
         if: matrix.service == 'frontend'
         run: docker build --pull --file frontend/Dockerfile.prod --build-arg VITE_KEYCLOAK_URL=https://careplan.invalid --tag careplan-web:ci ./frontend
 
+      - name: Build the production Keycloak image
+        if: matrix.service == 'frontend'
+        run: docker build --pull --file keycloak/Dockerfile.prod --tag careplan-keycloak:ci ./keycloak
+
       - name: Validate the Caddy configuration
         if: matrix.service == 'frontend'
         run: docker run --rm --env SITE_DOMAIN=careplan.invalid --env SITE_TLS=internal careplan-web:ci caddy validate --config /etc/caddy/Caddyfile
