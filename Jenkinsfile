@@ -52,6 +52,7 @@ pipeline {
         BACKEND_IMAGE = "careplan-backend:jenkins-${BUILD_NUMBER}"
         FRONTEND_IMAGE = "careplan-frontend:jenkins-${BUILD_NUMBER}"
         WEB_IMAGE = "careplan-web:jenkins-${BUILD_NUMBER}"
+        KEYCLOAK_IMAGE = "careplan-keycloak:jenkins-${BUILD_NUMBER}"
     }
 
     stages {
@@ -169,6 +170,7 @@ pipeline {
                         sh '''
                             docker build --pull --file frontend/Dockerfile.prod --build-arg VITE_KEYCLOAK_URL=https://careplan.invalid --tag "${WEB_IMAGE}" ./frontend
                             docker run --rm --env SITE_DOMAIN=careplan.invalid --env SITE_TLS=internal "${WEB_IMAGE}" caddy validate --config /etc/caddy/Caddyfile
+                            docker build --pull --file keycloak/Dockerfile.prod --tag "${KEYCLOAK_IMAGE}" ./keycloak
                         '''
                     }
                 }
@@ -193,7 +195,7 @@ pipeline {
         always {
             // Remove only the tags this build created, so images do not pile up. Never a global prune: the same
             // Docker engine holds other projects' images and volumes.
-            sh 'docker rmi "${BACKEND_IMAGE}" "${FRONTEND_IMAGE}" "${WEB_IMAGE}" > /dev/null 2>&1 || true'
+            sh 'docker rmi "${BACKEND_IMAGE}" "${FRONTEND_IMAGE}" "${WEB_IMAGE}" "${KEYCLOAK_IMAGE}" > /dev/null 2>&1 || true'
             script {
                 if (env.TIMINGS) {
                     echo "Timing summary (seconds per step):\n${env.TIMINGS}"

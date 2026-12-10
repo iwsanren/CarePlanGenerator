@@ -5,6 +5,8 @@
 #   only the web service publishes ports, and only 80 and 443
 #   own project name and volumes, no container_name, so it cannot collide with the development stack
 #   mock LLM, Kafka queue, allowed origin = public address, terse PostgreSQL error log
+#   the server override (deploy/aws/compose.images.yml) keeps these rules and takes its images from variables
+#   the server script parses, and keycloak/Dockerfile.prod uses the same Keycloak version as the compose file
 #
 # The rendered configuration contains the values of all variables, so it is never printed. The check works on a copy
 # of the compose file in an empty directory with made-up values, and removes PROD_* and COMPOSE_* from the
@@ -143,4 +145,54 @@ if (problems.length) {
 }
 console.log('ok: ports, isolation and fixed settings')
 EOF
+# 5. With the server override: its variables are required too, and the result still obeys the rules.
+cp "${root}/deploy/aws/compose.images.yml" "${work}/compose.images.yml"
+others="$(grep -v '^[[:space:]]*#' "${work}/compose.images.yml" | grep -oE '\$(\{[^}]*\}?|[A-Za-z_][A-Za-z0-9_]*)' \
+  | grep -vE '^\$\{PROD_[A-Z0-9_]+:\?[^}]*\}$' || true)"
+[ -z "${others}" ] || fail "compose.images.yml may only use \${PROD_NAME:?message}; found: ${others}"
+write_env
+if compose -f "${work}/compose.images.yml" config --quiet > /dev/null 2>&1; then
+  fail "The server override is accepted without PROD_IMAGE_PREFIX and PROD_IMAGE_TAG."
+fi
+for name in PROD_IMAGE_PREFIX PROD_IMAGE_TAG; do
+  write_env
+  if [ "${name}" = PROD_IMAGE_PREFIX ]; then other=PROD_IMAGE_TAG; else other=PROD_IMAGE_PREFIX; fi
+  echo "${other}=made-up-value" >> "${work}/env"
+  if compose -f "${work}/compose.images.yml" config --quiet > /dev/null 2>&1; then
+    fail "The server override is accepted without ${name}."
+  fi
+  echo "ok: ${name} is required on the server"
+done
+write_env
+printf 'PROD_IMAGE_PREFIX=made-up-value\nPROD_IMAGE_TAG=made-up-value\n' >> "${work}/env"
+compose -f "${work}/compose.images.yml" config --format json > "${work}/server.json"
+node - "${work}/server.json" <<'JS'
+const config = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'))
+const problems = []
+const expect = (ok, what) => { if (!ok) problems.push(what) }
+const published = []
+for (const [name, service] of Object.entries(config.services)) {
+  for (const port of service.ports || []) published.push(`${name}:${port.published}->${port.target}`)
+  expect(!service.env_file && !service.container_name && !service.network_mode, `server: ${name} has a forbidden setting`)
+}
+expect(published.sort().join(' ') === 'web:443->443 web:80->80', 'server: only web may publish ports, 80 and 443')
+for (const name of ['backend', 'web', 'keycloak']) {
+  expect(config.services[name].image === `made-up-value-${name}:made-up-value`, `server: ${name} must use the published image`)
+}
+expect(config.services.keycloak.command.join(' ') === 'start --optimized --import-realm',
+  'server: keycloak must start the prebuilt image in production mode')
+expect(config.services.backend.environment.LLM_MOCK_ENABLED === 'true', 'server: the LLM must be the local mock')
+if (problems.length) {
+  for (const problem of problems) console.log(`::error::${problem}`)
+  process.exit(1)
+}
+console.log('ok: server override')
+JS
+
+# 6. Files that only run on the server.
+bash -n "${root}/deploy/aws/server/careplan.sh" || fail "deploy/aws/server/careplan.sh does not parse."
+keycloak_image="$(grep -oE 'quay.io/keycloak/keycloak:[0-9.]+' "${root}/docker-compose.prod.yml")"
+tr -d '\r' < "${root}/keycloak/Dockerfile.prod" | grep -qx "FROM ${keycloak_image}" ||
+  fail "keycloak/Dockerfile.prod must start from ${keycloak_image}, like docker-compose.prod.yml."
+echo "ok: server script and Keycloak version"
 echo "docker-compose.prod.yml passed"
