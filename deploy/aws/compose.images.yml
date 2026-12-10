@@ -1,0 +1,15 @@
+# Used on the server together with docker-compose.prod.yml: the images are built by GitHub Actions
+# (.github/workflows/publish-images.yml) and pulled here, so nothing is built on the small machine.
+#
+#   docker compose --env-file <env> -f docker-compose.prod.yml -f deploy/aws/compose.images.yml up -d --no-build
+services:
+  backend:
+    image: "${PROD_IMAGE_PREFIX:?set PROD_IMAGE_PREFIX}-backend:${PROD_IMAGE_TAG:?set PROD_IMAGE_TAG}"
+
+  web:
+    image: "${PROD_IMAGE_PREFIX:?set PROD_IMAGE_PREFIX}-web:${PROD_IMAGE_TAG:?set PROD_IMAGE_TAG}"
+
+  keycloak:
+    # Already built (keycloak/Dockerfile.prod): starts faster and needs less memory than building at every start.
+    image: "${PROD_IMAGE_PREFIX:?set PROD_IMAGE_PREFIX}-keycloak:${PROD_IMAGE_TAG:?set PROD_IMAGE_TAG}"
+    command: ["start", "--optimized", "--import-realm"]

@@ -1,0 +1,9 @@
+# Keycloak with its build step already done, for the deployed server (deploy/aws/compose.images.yml). Started with
+# "start --optimized", it does not rebuild itself at every container start. Keep the version equal to the one in
+# docker-compose.prod.yml (ci/check-prod-compose.sh checks it).
+FROM quay.io/keycloak/keycloak:26.4.0
+
+# Build options are fixed here; everything else (database address, host name, passwords) is given at run time.
+ENV KC_DB=postgres KC_HEALTH_ENABLED=true
+
+RUN /opt/keycloak/bin/kc.sh build
