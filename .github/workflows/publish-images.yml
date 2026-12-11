@@ -42,10 +42,12 @@ jobs:
         run: |
           prefix="ghcr.io/$(printf '%s' "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
           source="org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
-          docker build --pull --label "${source}" --tag "${prefix}-backend:${GITHUB_SHA}" ./backend
-          docker build --pull --label "${source}" --tag "${prefix}-web:${GITHUB_SHA}" \
+          # --provenance=false: one plain image manifest per tag. By default an attestation is added and the tag
+          # becomes a manifest list; pushing that to ghcr.io was refused ("denied") after all layers had uploaded.
+          docker build --pull --provenance=false --label "${source}" --tag "${prefix}-backend:${GITHUB_SHA}" ./backend
+          docker build --pull --provenance=false --label "${source}" --tag "${prefix}-web:${GITHUB_SHA}" \
             --file frontend/Dockerfile.prod --build-arg "VITE_KEYCLOAK_URL=https://${DOMAIN}" ./frontend
-          docker build --pull --label "${source}" --tag "${prefix}-keycloak:${GITHUB_SHA}" \
+          docker build --pull --provenance=false --label "${source}" --tag "${prefix}-keycloak:${GITHUB_SHA}" \
             --file keycloak/Dockerfile.prod ./keycloak
           for service in backend web keycloak; do
             docker push "${prefix}-${service}:${GITHUB_SHA}"
