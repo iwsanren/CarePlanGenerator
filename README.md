@@ -847,10 +847,13 @@ aws ec2 start-instances --instance-ids $id --profile careplan --region eu-north-
 
 After a start, allow three to five minutes: the machine gets a new IP address, updates the DuckDNS record by itself, and Docker starts the containers again. The data is still there.
 
+A stopped instance gives its public IP back to AWS, which hands it to another customer later. So that the name does not keep pointing there (its new holder could obtain a certificate for it and serve a false sign-in page), the machine sets the record to `127.0.0.1` while shutting down. A shutdown that is forced or cut short cannot do that, and neither can a machine on which a commit from before this was added is deployed: then set *current ip* to `127.0.0.1` on duckdns.org yourself.
+
 ### Update, roll back, logs
 
 - **Update:** push to `main`, run *Publish images*, then on the server `sudo careplan backup` and `sudo careplan deploy <new commit>`. Expected: `backup <name>`, `deployed <commit>`.
 - **Roll back:** `sudo cat /etc/careplan/releases` lists what ran before; `sudo careplan deploy <older commit>`. Database migrations only go forward: if the newer version added one, also restore the backup taken before the update. A commit older than the first deployable one cannot be deployed.
+- **Systemd units** are written at the first boot. If an update changes them, run `sudo careplan install` once.
 - **Logs:** `sudo careplan status`, `sudo careplan logs backend` (add `-f` to follow). First boot: `/var/log/cloud-init-output.log`. DNS update: `sudo journalctl -u careplan-dns`.
 
 ### Backup and restore
@@ -897,7 +900,9 @@ terraform -chdir=infra/ec2 destroy
 foreach ($name in ((aws ssm get-parameters-by-path --path /careplan/prod --query "Parameters[].Name" --output text --profile careplan --region eu-north-1) -split '\s+' | Where-Object { $_ })) { aws ssm delete-parameter --name $name --profile careplan --region eu-north-1 }
 ```
 
-Then delete the three packages on GitHub and the subdomain on DuckDNS. Check that nothing is left; each command should print `[]`:
+Then set *current ip* of the subdomain to `127.0.0.1` on duckdns.org (terminating the machine may not have left it time to do so). The three packages on GitHub and the subdomain cost nothing: keep them to deploy again without publishing images, or delete them.
+
+Check that nothing is left. The first four commands should print `[]`:
 
 ```powershell
 aws ec2 describe-volumes --query "Volumes[].VolumeId" --profile careplan --region eu-north-1
@@ -909,6 +914,26 @@ aws ec2 describe-addresses --query "Addresses[].PublicIp" --profile careplan --r
 
 ```powershell
 aws ec2 describe-snapshots --owner-ids self --query "Snapshots[].SnapshotId" --profile careplan --region eu-north-1
+```
+
+```powershell
+aws ec2 describe-vpcs --filters Name=tag:Project,Values=careplan-generator --query "Vpcs[].VpcId" --profile careplan --region eu-north-1
+```
+
+The instance, which is listed as `terminated` for about an hour and then not at all:
+
+```powershell
+aws ec2 describe-instances --filters Name=tag:Project,Values=careplan-generator --query "Reservations[].Instances[].State.Name" --output text --profile careplan --region eu-north-1
+```
+
+No bucket named `careplan-backups-...`, and no budget named `careplan-prod-monthly`:
+
+```powershell
+aws s3 ls --profile careplan
+```
+
+```powershell
+aws budgets describe-budgets --account-id (aws sts get-caller-identity --profile careplan --query Account --output text) --query "Budgets[].BudgetName" --profile careplan
 ```
 
 ## Jenkins (local)

@@ -8,14 +8,17 @@
 #   restore <name>    replace both databases with a backup
 #   rotate <NAME>     put a replaced password into use (first: put-secrets.ps1 -Replace NAME on your computer)
 #   dns               point the DuckDNS name at this machine (runs at every boot)
-#   install           set up the boot-time DNS update and the automatic shutdown
+#   dns clear         point it at 127.0.0.1 (runs at every shutdown)
+#   install           set up the DNS update at boot and shutdown, and the automatic shutdown
 #
-# CAREPLAN_ETC, CAREPLAN_REPO and CAREPLAN_SYSTEMD exist so that the script can be tried outside the instance.
+# CAREPLAN_ETC, CAREPLAN_REPO, CAREPLAN_SYSTEMD and CAREPLAN_RUN exist so that the script can be tried outside the
+# instance.
 set -euo pipefail
 
 ETC="${CAREPLAN_ETC:-/etc/careplan}"
 REPO="${CAREPLAN_REPO:-/opt/careplan}"
 SYSTEMD="${CAREPLAN_SYSTEMD:-/etc/systemd/system}"
+RUN="${CAREPLAN_RUN:-/run/careplan}" # held in memory; emptied at every boot
 SSM_PATH=/careplan/prod
 export PATH="${PATH}:/snap/bin"
 
@@ -182,9 +185,22 @@ rotate() {
   echo "${name} rotated"
 }
 
+# The public address is released when the instance stops and later goes to another AWS customer. A name that still
+# points there could be used to get a certificate for it and serve a false sign-in page, so the shutdown clears it.
 dns() {
-  local domain token answer attempt
-  domain="$(parameter PROD_DOMAIN)"
+  local action="${1:-}" address="" domain="" token="" answer attempt cache="${RUN}/dns"
+  case "${action}" in
+    "") ;; # empty address: DuckDNS takes the one the request comes from
+    clear)
+      address=127.0.0.1
+      # At shutdown, use what was read at boot: then only curl and the network are needed.
+      if [ -r "${cache}" ]; then
+        { read -r domain && read -r token; } < "${cache}" || true
+      fi
+      ;;
+    *) die "usage: careplan dns [clear]" ;;
+  esac
+  [ -n "${domain}" ] || domain="$(parameter PROD_DOMAIN)"
   case "${domain}" in
     *.duckdns.org) ;;
     *)
@@ -192,13 +208,18 @@ dns() {
       return 0
       ;;
   esac
-  token="$(parameter DUCKDNS_TOKEN)"
+  [ -n "${token}" ] || token="$(parameter DUCKDNS_TOKEN)"
+  (
+    umask 077
+    mkdir -p "${RUN}"
+    printf '%s\n%s\n' "${domain}" "${token}" > "${cache}"
+  )
   for attempt in 1 2 3 4 5 6; do
     # The URL (with the token) goes to curl on standard input, so it is not visible in the process list.
-    answer="$(printf 'url = "https://www.duckdns.org/update?domains=%s&token=%s&ip="\n' "${domain%.duckdns.org}" "${token}" |
-      curl --silent --max-time 10 --config -)" || answer=""
+    answer="$(printf 'url = "https://www.duckdns.org/update?domains=%s&token=%s&ip=%s"\n' \
+      "${domain%.duckdns.org}" "${token}" "${address}" | curl --silent --max-time 10 --config -)" || answer=""
     if [ "${answer}" = OK ]; then
-      echo "DNS record of ${domain} updated"
+      echo "DNS record of ${domain} updated${address:+ to ${address}}"
       return 0
     fi
     sleep 5
@@ -217,7 +238,11 @@ After=network-online.target snapd.seeded.service
 
 [Service]
 Type=oneshot
+# Stays "active", so that systemd runs ExecStop when the machine shuts down, while the network is still up.
+RemainAfterExit=yes
 ExecStart=/usr/local/bin/careplan dns
+ExecStop=/usr/local/bin/careplan dns clear
+TimeoutStopSec=60
 
 [Install]
 WantedBy=multi-user.target
@@ -242,7 +267,7 @@ WantedBy=timers.target
 UNIT
   systemctl daemon-reload
   systemctl enable careplan-dns.service
-  systemctl start careplan-dns.service || echo "careplan: the DNS update failed; see: journalctl -u careplan-dns"
+  systemctl restart careplan-dns.service || echo "careplan: the DNS update failed; see: journalctl -u careplan-dns"
   if [ "${hours}" -gt 0 ]; then
     systemctl enable --now careplan-autostop.timer
   else
@@ -262,9 +287,9 @@ main() {
     backup) backup ;;
     restore) restore "$@" ;;
     rotate) rotate "$@" ;;
-    dns) dns ;;
+    dns) dns "$@" ;;
     install) install_units ;;
-    *) die "usage: careplan deploy <commit> | status | logs [service] | backup | restore <name> | rotate <NAME> | dns | install" ;;
+    *) die "usage: careplan deploy <commit> | status | logs [service] | backup | restore <name> | rotate <NAME> | dns [clear] | install" ;;
   esac
 }
 
