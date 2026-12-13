@@ -5,7 +5,7 @@
 #   powershell -ExecutionPolicy Bypass -File deploy\aws\put-secrets.ps1 -Replace PROD_METRICS_PASSWORD
 #
 # -Replace only changes the stored value. A password that a database or Keycloak already holds must be changed there
-# too: see "Rotating a secret" in README.md.
+# too: see "Rotating a secret" in guides/DEPLOYMENT.md.
 param(
     [string]$AwsProfile = 'careplan',
     [string]$Region = 'eu-north-1',

@@ -1,7 +1,7 @@
 # A local Jenkins for this computer only. Start it from the repository root with:
 #   docker compose -f jenkins/docker-compose.yml up -d --build
 # Nothing in this file or in the image holds a password or a token: the first admin account is created in the
-# browser (setup wizard) and credentials are added in the Jenkins UI. See the "Jenkins" section of the README.
+# browser (setup wizard) and credentials are added in the Jenkins UI. See the "Jenkins" section of guides/OPERATIONS.md.
 #
 # SECURITY: /var/run/docker.sock is mounted into the container, so whoever can run a build here controls the
 # Docker engine of this computer (every container and volume, privileged containers, bind mounts of your drives).
