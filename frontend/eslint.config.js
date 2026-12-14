@@ -26,9 +26,9 @@ export default tseslint.config(
     },
   },
 
-  // Tooling files and Playwright specs run in Node.
+  // Tooling files, scripts and Playwright specs run in Node.
   {
-    files: ['*.config.{js,ts}', 'e2e/**/*.ts'],
+    files: ['*.config.{js,ts}', 'e2e/**/*.ts', 'scripts/**/*.mjs'],
     languageOptions: { globals: globals.node },
   },
 )
