@@ -3,7 +3,7 @@
 //   $env:CAREPLAN_ASSISTANT_PASSWORD = '...'; $env:CAREPLAN_PHARMACIST_PASSWORD = '...'
 //   npm run screenshots
 //
-// It creates one synthetic order, with two care plan versions, and approves the second. The passwords come from the
+// It creates two synthetic orders, gives one a second care plan version and approves it. The passwords come from the
 // environment and are only typed into the Keycloak form; every picture is taken with that form empty, and no token is
 // ever shown or stored. Because it types passwords and writes data, it refuses any address that is not this computer.
 // Browser: Microsoft Edge by default; PLAYWRIGHT_CHANNEL=chrome or chromium for another one.
@@ -31,11 +31,13 @@ const shot = async (page, name, fullPage = false) => {
   console.log(`saved ${name}.png`)
 }
 
-const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge' })
+// --lang: date fields follow the browser's interface language, not the context's locale.
+const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge', args: ['--lang=en-US'] })
 
 /** A fresh browser context signed in as the given account; also returns the request headers of that session. */
 async function signIn(username, beforeFilling) {
-  const context = await browser.newContext({ baseURL: base, viewport: { width: 1280, height: 800 } })
+  // English date fields, whatever the language of this computer.
+  const context = await browser.newContext({ baseURL: base, viewport: { width: 1280, height: 800 }, locale: 'en-US' })
   const page = await context.newPage()
   await page.goto('/orders')
   const button = page.getByRole('button', { name: 'Sign in', exact: true })
@@ -64,33 +66,42 @@ try {
 
   // Synthetic data only. The numbers change on every run, so that no run is refused as a duplicate of the last.
   const unique = String(Date.now()).slice(-5)
-  const created = await expectStatus(await assistant.context.request.post('/api/v1/orders', {
-    headers: assistant.headers,
-    data: {
-      patientFirstName: 'Demo', patientLastName: 'Patient', patientMrn: `7${unique}`,
-      patientAllergies: 'Penicillin',
-      providerName: `Dr. Demo ${unique}`, providerNpi: `55500${unique}`,
-      medicationName: 'IVIG', primaryDiagnosis: 'G70.00',
-      additionalDiagnoses: ['I10'], medicationHistory: ['Pyridostigmine 60 mg as needed'],
-      patientRecords: 'Synthetic clinical note used for screenshots.',
-    },
-  }), 201, 'create order')
-  const { id } = await created.json()
-  for (let attempt = 0; ; attempt++) {
-    const answer = await assistant.context.request.get(`/api/v1/orders/${id}/status`, { headers: assistant.headers })
-    if ((await answer.json()).status.toLowerCase() === 'completed') break
-    if (attempt > 60) throw new Error('the care plan did not complete within a minute')
-    await assistant.page.waitForTimeout(1000)
+
+  async function createOrder(firstName, lastName, mrn, medicationName) {
+    const created = await expectStatus(await assistant.context.request.post('/api/v1/orders', {
+      headers: assistant.headers,
+      data: {
+        patientFirstName: firstName, patientLastName: lastName, patientMrn: mrn,
+        patientAllergies: 'Penicillin',
+        providerName: `Dr. Demo ${unique}`, providerNpi: `55500${unique}`,
+        medicationName, primaryDiagnosis: 'G70.00',
+        additionalDiagnoses: ['I10'], medicationHistory: ['Pyridostigmine 60 mg as needed'],
+        patientRecords: 'Synthetic clinical note used for screenshots.',
+      },
+    }), 201, 'create order')
+    const { id } = await created.json()
+    for (let attempt = 0; ; attempt++) {
+      const answer = await assistant.context.request.get(`/api/v1/orders/${id}/status`, { headers: assistant.headers })
+      if ((await answer.json()).status.toLowerCase() === 'completed') return id
+      if (attempt > 60) throw new Error('the care plan did not complete within a minute')
+      await assistant.page.waitForTimeout(1000)
+    }
   }
+
+  // The first order is left as generated, so that the dashboard has a generation time to show; the second one gets a
+  // second version below.
+  await createOrder('Sam', 'Example', `6${unique}`, 'Rituximab')
+  const id = await createOrder('Alex', 'Sample', `7${unique}`, 'IVIG')
 
   await assistant.page.goto(`/orders/${id}`)
   await assistant.page.getByRole('button', { name: 'Download', exact: true }).waitFor()
-  await shot(assistant.page, 'auth-assistant')
+  await shot(assistant.page, 'auth-assistant', true)
   await assistant.context.close()
 
   const pharmacist = await signIn('pharmacist')
   const { page } = pharmacist
-  await shot(page, 'orders-list')
+  await page.locator('table tbody tr').first().waitFor() // not the loading placeholder
+  await shot(page, 'orders-list', true)
 
   await page.goto('/')
   await page.getByRole('button', { name: 'Create Order', exact: true }).waitFor()
@@ -121,6 +132,9 @@ try {
   if (await seen.count()) await seen.check()
   await approve.click()
   await page.getByText(/^Approved by you on /).waitFor()
+  // With two versions the page opens on the comparison.
+  await page.getByRole('tab', { name: 'Content' }).click()
+  await page.getByText('Premedicate before the infusion').waitFor()
   await shot(page, 'versions-approved', true)
   await page.getByRole('tab', { name: 'Compare' }).click()
   await page.getByRole('tabpanel').waitFor()

@@ -82,6 +82,18 @@ These screenshots show role-based UI controls. Spring Security independently enf
 
 ![Order detail](docs/screenshots/order-detail.png)
 
+**Version history** — every generation and upload is kept; a pharmacist approves a version or returns it with a reason:
+
+![An approved care plan version](docs/screenshots/versions-approved.png)
+
+**Comparing two versions** — line by line, calculated in the browser:
+
+![Comparison of two care plan versions](docs/screenshots/versions-compare.png)
+
+**Dashboard** (pharmacist only) — orders per day, statuses, generation time and failure rate:
+
+![Dashboard](docs/screenshots/dashboard.png)
+
 ## Features
 
 - ✅ Web form for patient/provider/order data entry (React + TypeScript)
