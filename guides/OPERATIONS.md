@@ -317,7 +317,7 @@ See the root `.env.example` for authentication, database and monitoring override
 | CAREPLAN_KAFKA_PARTITIONS / CAREPLAN_KAFKA_REPLICATION_FACTOR | Topic layout (defaults 3 and 1); `backend/.env` |
 | LLM_REQUEST_TIMEOUT | Timeout of one LLM request (default `60s`); `backend/.env`. Above about 90 s see "Known limits" below |
 
-## Architecture
+## Request and generation flow
 
 Redis mode (default):
 
@@ -491,7 +491,7 @@ Known limits:
 
 ## Authenticated monitoring setup
 
-Use the root stack and its monitoring overlay. The old `backend/docker-compose.yml` remains a legacy training file: it does not include Keycloak or the new monitoring credential mounts and is outside this delivery's supported startup path. Do not run both stacks together.
+Use the root stack and its monitoring overlay.
 
 From the repository root:
 

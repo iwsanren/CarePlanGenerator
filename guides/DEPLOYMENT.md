@@ -85,13 +85,23 @@ Peak memory of building the images, measured in containers limited to 4 GB and 2
 
 The production stack above on a single EC2 instance, meant to be switched on for a demo and off afterwards. No ECS, RDS, MSK, load balancer or NAT gateway. Synthetic data and the mock LLM only.
 
-```
-GitHub Actions --build--> GHCR (public images, tagged with the commit)
-                              |  pull
-browser --https--> EC2 c7i-flex.large (Ubuntu 24.04): the compose stack
-you ----SSM Session Manager-->|        no SSH, no key pair; only ports 80 and 443 open
-                              |--> SSM Parameter Store /careplan/prod/*   (passwords, tokens)
-                              |--> S3 bucket                              (database dumps)
+```mermaid
+flowchart LR
+  gh["GitHub Actions: Publish images"] -->|"push, tagged by commit"| ghcr["GitHub Container Registry, public images"]
+  user["Browser"] -->|"HTTPS; ports 80 and 443 only"| caddy
+  operator["Operator"] -->|"SSM Session Manager, no SSH"| host
+  subgraph host["One EC2 instance, Ubuntu, eu-north-1"]
+    caddy["Caddy: TLS, web files, proxy"] --> backend["Spring Boot"]
+    caddy --> keycloak["Keycloak"]
+    backend --> postgres[("PostgreSQL")]
+    backend --> kafka[("Kafka")]
+    backend --> redis[("Redis")]
+    keycloak --> kcdb[("Keycloak database")]
+  end
+  ghcr -->|"pull"| host
+  ssm["SSM Parameter Store"] -->|"passwords and tokens"| host
+  host -->|"database dumps"| s3["S3 backup bucket"]
+  host -->|"DNS record at boot and shutdown"| duck["DuckDNS"]
 ```
 
 | File | What it is |

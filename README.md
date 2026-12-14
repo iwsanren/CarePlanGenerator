@@ -4,7 +4,7 @@
 
 A full-stack web application for specialty pharmacies to automatically generate care plans using LLM technology.
 
-The Docker/Spring MVC application now uses **Keycloak + Spring Security JWT authentication** with assistant/pharmacist permissions. 
+Staff sign in through **Keycloak** (Spring Security, JWT) as an assistant or a pharmacist. It runs on a laptop with Docker Compose, or on a single AWS instance for a demo. All data is synthetic and the language model is a local mock unless you configure one.
 
 ## Background
 
@@ -18,24 +18,28 @@ The Docker/Spring MVC application now uses **Keycloak + Spring Security JWT auth
 
 ```mermaid
 flowchart TD
-  U["Pharmacy staff"] --> FE["React and TypeScript"];
-  KC["Keycloak"] -.->|"issues tokens"| FE;
-  FE -->|"JWT"| API["Spring Boot REST API"];
-  EXT["External sources: JSON, XML, CSV"] --> AD["Intake adapters"];
-  AD --> API;
-  API --> PG[("PostgreSQL")];
-  API -->|"enqueue (default)"| R[("Redis queue")];
-  R --> W["Scheduled worker"];
-  W -->|"retry x3"| LLM["LLM provider"];
-  W --> PG;
-  API -.->|"kafka mode: outbox row"| PG;
-  PG -.-> RL["Outbox relay"];
-  RL -.-> K[("Kafka")];
-  K -.-> C["Kafka consumer"];
-  C -.->|"retry x3"| LLM;
-  C -.-> PG;
-  API --> M["Actuator, Prometheus, Grafana"];
+  staff["Pharmacy staff in the browser"] --> web["React application"]
+  kc["Keycloak"] -.->|"sign-in, tokens"| web
+  web -->|"REST with JWT"| api["Spring Boot API"]
+  partner["Partner orders: JSON, XML, CSV"] -->|"intake adapters"| api
+  file["CSV file uploaded by a pharmacist"] --> batch["Spring Batch import: one transaction per row"]
+  batch --> api
+  api --> db[("PostgreSQL: orders, care plans, versions, reviews")]
+
+  api -->|"Redis mode, default"| redis[("Redis list")]
+  redis --> worker["Scheduled worker"]
+  db -->|"Kafka mode: outbox rows"| relay["Outbox relay"]
+  relay --> topic[("Kafka: careplan.requested")]
+  topic --> consumer["Consumer: claims the plan first"]
+  consumer -.->|"technical failure after retries"| dlt[("Dead-letter topic")]
+
+  worker --> llm["Language model, local mock by default"]
+  consumer --> llm
+  llm --> record["New version plus rule checks, reminders only"]
+  record --> db
 ```
+
+Every generated or uploaded care plan becomes a version. A pharmacist approves a version or returns it with a reason. Monitoring is Actuator with Prometheus and Grafana. The deployment has its own diagram in [Deploy to AWS](guides/DEPLOYMENT.md#deploy-to-aws-one-ec2-instance).
 
 ## Screenshots
 
@@ -96,7 +100,17 @@ These screenshots show role-based UI controls. Spring Security independently enf
 - ✅ Prometheus and Grafana monitoring through an authenticated root Compose overlay
 - ✅ OpenAPI 3 / Swagger UI for the REST API
 - ✅ Unit and integration tests, with GitHub Actions CI on every pull request
-- ✅ AWS Lambda / SQS intake handler and Terraform stacks (API Gateway, Lambda, SQS, RDS), deployed and verified in a personal AWS account 
+- ✅ AWS Lambda / SQS intake handler and Terraform stacks (API Gateway, Lambda, SQS, RDS), deployed and verified in a personal AWS account
+- ✅ Production-style stack behind HTTPS and a single-instance AWS deployment with Terraform: only ports 80 and 443 open, shell through SSM Session Manager, secrets in Parameter Store (see [Deployment](guides/DEPLOYMENT.md))
+- ✅ A local Jenkins pipeline with the same checks as GitHub Actions
+
+## Not built
+
+- Monitoring of the Kafka path: no Kafka metrics, Grafana panels or alerts on consumer lag or the dead-letter topic.
+- Result events: nothing is published when a care plan finishes; the page polls for the status.
+- The bulk import has no page (API only) and assumes a single application instance.
+- The `Deploy` stage in Jenkins is a placeholder; deploying to AWS is done by hand.
+- The allergy check uses a small demonstration table of drug names that is not clinically validated.
 
 ## Tech Stack
 
@@ -112,19 +126,20 @@ These screenshots show role-based UI controls. Spring Security independently enf
 | CI | GitHub Actions (backend `verify` with Checkstyle, SpotBugs and JaCoCo threshold; frontend lint, tests with coverage threshold and build; Docker image builds) |
 | Observability | Spring Boot Actuator, Micrometer, Prometheus, Grafana |
 | API docs | OpenAPI 3 / Swagger UI (springdoc-openapi) |
-| Infrastructure | Docker, Docker Compose, Terraform (AWS Lambda, API Gateway, SQS, RDS) |
+| Infrastructure | Docker, Docker Compose, Caddy, Terraform (AWS EC2; practice stacks for Lambda, API Gateway, SQS, RDS), Jenkins |
 
 ## Quick Start
 
 ### Prerequisites
 
-- Docker & Docker Compose 2.24+ (Linux containers)
+- Docker & Docker Compose 2.24+ (Linux containers), with about 4 GB of memory for Docker
+- Git. Nothing else is needed to run the application; the first start builds the images and takes several minutes
 
 ### Setup
 
 ```bash
 # 1. Clone repository
-git clone <repo-url>
+git clone https://github.com/iwsanren/CarePlanGenerator.git
 cd CarePlanGenerator
 
 # 2. Optional: override local demo settings and LLM configuration
@@ -180,11 +195,11 @@ Root `.env` configures the public Keycloak URL, demo/admin/Keycloak DB credentia
 
 ### Reproduce authentication verification
 
-Use Java 17+ and Node.js 18+ for host tests:
+Use Java 17 and Node.js 22 for host tests (the backend's container tests need Docker):
 
 ```powershell
 cd backend
-.\mvnw.cmd '-Dspring.profiles.active=test' clean test
+.\mvnw.cmd clean test
 cd ..\frontend
 npm.cmd ci
 npm.cmd run build
@@ -207,38 +222,47 @@ Windows PowerShell:
 ```powershell
 .\mvnw.cmd test
 ```
-Most tests use an H2 in-memory database, mocked queue infrastructure and local LLM support, so they do not require a real LLM API or running Keycloak. PostgreSQL-specific behaviour and both queues are verified against real PostgreSQL, Redis and Kafka containers with Testcontainers (the `*PostgresTest` and `*RedisTest` classes); on a developer machine these tests are skipped automatically when Docker is not available (CI treats a missing Docker as a failure, see "Continuous Integration"). Security filters remain enabled. The API test profile disables the actual worker to avoid consuming mocked queue entries; asynchronous processing is exercised by those container tests (failure scenarios of the Kafka path: `CarePlanScenarioPostgresTest`) and by the Docker/Keycloak browser tests.
+Most tests use an H2 in-memory database, mocked queue infrastructure and local LLM support, so they do not require a real LLM API or running Keycloak. PostgreSQL-specific behaviour and both queues are verified against real PostgreSQL, Redis and Kafka containers with Testcontainers (the `*PostgresTest` and `*RedisTest` classes); on a developer machine these tests are skipped automatically when Docker is not available (CI treats a missing Docker as a failure, see [Continuous Integration](guides/OPERATIONS.md#continuous-integration)). Security filters remain enabled. The API test profile disables the actual worker to avoid consuming mocked queue entries; asynchronous processing is exercised by those container tests (failure scenarios of the Kafka path: `CarePlanScenarioPostgresTest`) and by the Docker/Keycloak browser tests.
 
 ## Project Structure
 
 ```text
 backend/src/main/java/com/page24/backend
 ├── controller/      # REST controllers: HTTP request/response boundary
-├── service/         # Business logic, queueing, workers, Kafka consumer, LLM calls
+├── service/         # Business logic, versions and reviews, queues, workers, Kafka consumer, LLM calls
+├── rules/           # Checks run on every care plan version (required sections, allergy conflicts)
+├── allergy/         # Combining the allergy information of a patient
 ├── outbox/          # Transactional outbox: table access, sender, clean-up (Kafka mode)
+├── batch/           # Spring Batch: the bulk order import job, its restart and file clean-up
+├── intake/          # Multi-source intake adapters
 ├── repository/      # Spring Data JPA repositories
 ├── entity/          # JPA entities
 ├── dto/             # Request/response DTOs and mappers
-├── exception/       # Unified API error handling
-├── intake/          # Multi-source intake adapters
 ├── validation/      # Shared validators (NPI, MRN, ICD-10)
-├── aws/lambda/      # AWS Lambda / SQS practice code
+├── exception/       # Unified API error handling
 ├── security/        # Spring Security config, Keycloak role mapping, audit trail
-├── batch/           # Spring Batch: the bulk order import job, its restart and file clean-up
-└── config/          # Web, Redis, Kafka and async configuration
+├── config/          # Web, Redis, Kafka and async configuration
+└── aws/lambda/      # AWS Lambda / SQS practice code
 
-backend/src/main/resources/db/migration/   # Flyway migrations (V2 Spring Batch, V4 outbox, V5 claim columns,
-                                           # V6 care plan versions, V10 order imports)
+backend/src/main/resources/db/migration/   # Flyway V1 to V10: audit, batch tables, generation timing, outbox,
+                                           # claim columns, versions, reported allergies, rule checks,
+                                           # reviews, order imports
 
 frontend/src
-├── components/      # Form, modal, and UI components
-├── pages/           # Route-level pages (new order, order list, order detail)
+├── components/      # Form, version and review, modal and UI components
+├── pages/           # New order, order list, order detail, version history, dashboard
+├── auth/            # Keycloak sign-in and route guards
 ├── hooks/           # React Query hooks and other shared hooks
 ├── services/        # API client
 ├── types/           # Shared TypeScript types
-└── utils/           # Formatting/validation helpers
+└── utils/           # Formatting, comparison and validation helpers
 
-infra/               # Terraform practice stacks (Lambda + API Gateway, RDS, S3, SQS)
+guides/              # API, deployment and operations guides
+docker-compose.yml   # Local development stack; docker-compose.monitoring.yml adds Prometheus and Grafana
+docker-compose.prod.yml, deploy/, infra/ec2/   # Production-style stack and the AWS deployment
+ci/, jenkins/, Jenkinsfile, .github/           # Checks shared by GitHub Actions and Jenkins
+keycloak/            # Realm import and the production Keycloak image
+infra/lambda, rds-test, s3-test, sqs-test      # Earlier Terraform practice stacks
 ```
 
 Important entry points:
