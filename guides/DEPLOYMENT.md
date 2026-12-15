@@ -214,10 +214,20 @@ aws ec2 stop-instances --instance-ids $id --profile careplan --region eu-north-1
 ```
 
 ```powershell
+aws ec2 wait instance-stopped --instance-ids $id --profile careplan --region eu-north-1
+```
+
+The record is cleared while the machine shuts down, so check it only once the instance is `stopped`: asked earlier, it still shows the old address. Expected: `127.0.0.1`.
+
+```powershell
+Resolve-DnsName yourname.duckdns.org -Type A -DnsOnly
+```
+
+```powershell
 aws ec2 start-instances --instance-ids $id --profile careplan --region eu-north-1
 ```
 
-After a start, allow three to five minutes: the machine gets a new IP address, updates the DuckDNS record by itself, and Docker starts the containers again. The data is still there.
+After a start, allow three to five minutes: the machine gets a new IP address, updates the DuckDNS record by itself, and Docker starts the containers again. The data is still there. The same `Resolve-DnsName` check then shows the new address instead of `127.0.0.1`.
 
 A stopped instance gives its public IP back to AWS, which hands it to another customer later. So that the name does not keep pointing there (its new holder could obtain a certificate for it and serve a false sign-in page), the machine sets the record to `127.0.0.1` while shutting down. A shutdown that is forced or cut short cannot do that, and neither can a machine on which a commit from before this was added is deployed: then set *current ip* to `127.0.0.1` on duckdns.org yourself.
 
