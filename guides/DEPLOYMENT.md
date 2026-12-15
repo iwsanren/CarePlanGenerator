@@ -177,11 +177,17 @@ Expected: `status: done`, then after a few minutes `deployed <commit>`. The firs
 
 ### Check that it is right
 
+This procedure was run on AWS on 2026-12-11 and again on 2026-12-15, the second time with the commit that clears the DNS record at shutdown. It covered the sign-in to the approval, `terse`, only ports 80 and 443, the budget, and a stop and start with the record at `127.0.0.1` while stopped. Everything was destroyed afterwards.
+
 1. Open `https://yourname.duckdns.org` (no certificate warning), sign in as `pharmacist`, create an order, wait for `completed`, open Version history and approve. The password:
 
 ```powershell
 aws ssm get-parameter --name /careplan/prod/PROD_PHARMACIST_PASSWORD --with-decryption --query Parameter.Value --output text --profile careplan --region eu-north-1
 ```
+
+![The sign-in page on the public host name, over HTTPS](../docs/screenshots/cloud-https-login.png)
+
+![An approved care plan version on the deployed site](../docs/screenshots/cloud-versions-approved.png)
 
 2. On the server. Expected: `terse`.
 
