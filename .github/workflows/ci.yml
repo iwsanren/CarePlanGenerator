@@ -1,6 +1,6 @@
 name: CI
 
-# Four jobs, each one a required status check for main (see README "Continuous Integration").
+# Four jobs, each one a required status check for main (see guides/OPERATIONS.md, "Continuous Integration").
 # Do NOT rename a job's `name:` and do NOT add `paths:` filters: branch protection matches
 # checks by name, and a skipped or renamed check leaves a pull request waiting forever.
 on:

@@ -4,7 +4,7 @@
 #
 #   docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build
 #
-# See "Production-style deployment" in README.md. The LLM is always the local mock and the data is synthetic.
+# See "Production-style deployment" in guides/DEPLOYMENT.md. The LLM is always the local mock and the data is synthetic.
 # Every variable starts with PROD_, so that a development .env next to this file can never fill one in.
 name: careplan-prod
 
