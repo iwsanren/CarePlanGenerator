@@ -168,6 +168,8 @@ Four groups, in this order, named like the GitHub checks. Each is wrapped in `ca
 
 Archived on every build: the JUnit results (backend and frontend), the JaCoCo report (`backend/target/site/jacoco/index.html`), the frontend coverage (`frontend/coverage/`) and `timings.txt` (seconds per step, also printed at the end of the log). When a build is not green, the surefire reports, `checkstyle-result.xml` and `spotbugsXml.xml` are archived too. The build page shows each stage's duration (Stage View).
 
+![The Jenkins Stage View of the main branch: one row per build, one column per stage](../docs/screenshots/jenkins-stage-view.png)
+
 Example timings (seconds), one run on one machine, so only an order of magnitude: the GitHub Actions run of commit `0580c52` (jobs in parallel, so the wall time is the longest job) against the first Jenkins build on a Windows 11 PC with an empty cache:
 
 | Stage | GitHub Actions | Jenkins, cold |
